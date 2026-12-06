@@ -93,6 +93,10 @@ body { margin: 0; background: #0e1419; }
 #prototype .days label:has(input:checked) { background: var(--soft); color: var(--blue); border-color: var(--blue); }
 #prototype .days label:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
 #prototype .days input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+#prototype .location-days { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 9px; }
+#prototype .location-days label { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:5px; }
+#prototype .location-days select { width:100%; min-width:0; }
+#prototype .sessions .location-label { margin-top:1px; font-size:11px; }
 #prototype .check { display: flex; align-items: start; gap: 8px; line-height: 1.45; }
 #prototype .check input { height: auto; margin: 3px 0 0; accent-color: var(--blue); }
 #prototype .error { color: #ffb59f; font-size: 13px; }

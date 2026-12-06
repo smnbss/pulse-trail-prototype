@@ -47,7 +47,8 @@
     demo: 'setup', page: 'welcome', tab: 'training', accountFlow: 'signup', health: false, activity: 'run',
     goal: '', date: '', goalDrafts: { run: { goal: '', date: '' }, ride: { goal: '', date: '' } },
     minutes: '60', days: ['Tue','Thu','Sat','Sun'], existing: false, week: 0,
-    detail: null, calendar: false, invite: false, applied: false, selectedChange: null, planSynced: false, feedback: ''
+    detail: null, calendar: false, invite: false, changes: {}, selectedChange: null,
+    environments: { run: {}, ride: {} }, currentSchedule: null, editingSchedule: false, planSynced: false, feedback: ''
   });
   let state = newState();
   const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -57,6 +58,19 @@
   const form = (action, elements, label) => '<form class="form" data-form="'+action+'">'+elements+error+'<button class="primary" type="submit">'+label+'</button></form>';
   const go = page => { state.page = page; state.feedback = ''; render(); };
   const model = () => plans[state.activity];
+  const placeNames = { flexible: 'Flexible', indoor: 'Indoor', outdoor: 'Outdoor' };
+  const preferences = () => state.environments[state.activity];
+  const schedule = () => ({ days:state.days, minutes:state.minutes, locations:{...preferences()} });
+
+  function locationFields(selected) {
+    return selected.length ? '<fieldset><legend>Where do you prefer to train?</legend><div class="location-days">'+selected.map(day => {
+      const current = preferences()[day] || 'flexible';
+      return '<label><span>'+day+'</span><select name="location-'+day+'" aria-label="'+day+' training location">'+
+        Object.entries(placeNames).map(([value,label]) =>
+          '<option value="'+value+'"'+(current===value?' selected':'')+'>'+label+'</option>'
+        ).join('')+'</select></label>';
+    }).join('')+'</div><p class="meta">These choices carry into future weeks. Flexible leaves the choice to the plan.</p></fieldset>' : '';
+  }
 
   function rememberGoal(form, activity = state.activity) {
     const { goal, date } = form.elements;
@@ -65,6 +79,7 @@
 
   function startSample(activity, demo = activity) {
     state = { ...newState(), demo, page:'app', activity, existing:true, calendar:true, invite:activity==='ride', planSynced:true, days:plans[activity].sessions.map(x => x.day) };
+    state.currentSchedule = schedule();
     render();
   }
 
@@ -106,10 +121,12 @@
         break;
       }
       case 'availability':
-        screen.innerHTML = btn('goal','‹ Back','back')+heading('When can you train?','Tap the days to adjust your first week.','Schedule')+
+        screen.innerHTML = btn(state.editingSchedule?'cancel-schedule':'goal','‹ Back','back')+
+          heading('When can you train?',state.editingSchedule?'Choose your schedule for future weeks.':'Tap the days to adjust your first week.','Schedule')+
           form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div><p class="meta" data-day-count aria-live="polite">'+state.days.length+' selected</p></fieldset>'+
+          '<div data-day-locations>'+locationFields(state.days)+'</div>'+
           '<label>Typical session length<select name="minutes" aria-describedby="session-length-help">'+['30','45','60','90'].map(value => '<option value="'+value+'"'+(state.minutes===value?' selected':'')+'>'+value+' minutes</option>').join('')+'</select></label>'+
-          '<p class="meta" id="session-length-help">Recovery sessions are shorter. Longer workouts can exceed this time.</p>','Preview my week');
+          '<p class="meta" id="session-length-help">Recovery sessions are shorter. Longer workouts can exceed this time.</p>',state.editingSchedule?'Save preferences':'Preview my week');
         break;
       case 'draft':
         screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal),'Plan')+
@@ -126,17 +143,24 @@
     }
   }
 
-  function sessions() {
+  function sessions(week = state.week) {
     const plan = model();
-    if (state.existing && state.week===0) return plan.sessions.map(row => ({...row}));
+    const settings = week===0 && state.currentSchedule ? state.currentSchedule : schedule();
     const workouts = [...plan.later];
-    if (state.days.length >= 4) workouts.splice(plan.extra.position, 0, plan.extra);
-    return state.days.map((day,index) => {
+    if (settings.days.length >= 4) workouts.splice(plan.extra.position, 0, plan.extra);
+    const rows = state.existing && week===0 ? plan.sessions : settings.days.map((day,index) => {
       const workout = workouts[index % workouts.length];
       return {
         day, name:workout.name, note:workout.note,
-        minutes:Math.round(workout.minutes * Number(state.minutes) / 300) * 5
+        minutes:Math.round(workout.minutes * Number(settings.minutes) / 300) * 5
       };
+    });
+    return rows.map((row,index) => {
+      const inferred = /indoor|spin/i.test(row.name) ? 'indoor' : 'outdoor';
+      const preference = settings.locations[row.day];
+      const environment = row.note!=='Done' && preference && preference!=='flexible' ? preference : inferred;
+      const name = row.name.replace(/^(Indoor|Outdoor) /, placeNames[environment]+' ');
+      return {...row, index, name, environment};
     });
   }
 
@@ -145,17 +169,23 @@
     return index<0 ? 0 : index;
   }
 
-  function sessionRows(interactive = true) {
-    const rows = sessions();
-    if (state.applied && state.week===0) {
-      rows.splice(state.selectedChange.index, 1, {
-        day:state.selectedChange.target, name:state.selectedChange.name,
-        minutes:state.selectedChange.minutes, note:'Updated'
+  function scheduledSessions(week = state.week) {
+    const rows = sessions(week);
+    const change = state.changes[week];
+    if (change) {
+      rows.splice(change.index, 1, {
+        index:change.index, day:change.target, name:change.name,
+        minutes:change.minutes, environment:change.environment, note:'Updated'
       });
       rows.sort((a,b) => days.indexOf(a.day)-days.indexOf(b.day));
     }
-    return rows.map((row,index) => '<li><span class="day">'+row.day+'</span>'+
-      (interactive && state.week===0 ? '<button data-detail="'+index+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
+    return rows;
+  }
+
+  function sessionRows(interactive = true) {
+    return scheduledSessions().map(row => '<li><span class="day">'+row.day+'</span>'+
+      '<div>'+(interactive ? '<button data-detail="'+row.index+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
+      (row.name.startsWith(placeNames[row.environment]+' ') ? '' : '<p class="meta location-label">'+placeNames[row.environment]+'</p>')+'</div>'+
       '<span class="session-meta"><span class="duration">'+row.minutes+' min</span>'+
       (row.note ? '<span class="tag '+(row.note==='Done'?'complete':row.note==='Key session'?'key':'')+'">'+row.note+'</span>' : '')+'</span></li>').join('');
   }
@@ -183,15 +213,18 @@
       return;
     }
     const rows = sessions();
+    const change = state.changes[state.week];
     const first = state.existing ? rows[keyIndex(rows)] : rows[0];
-    const next = state.applied ? state.selectedChange.name : first.name;
-    const nextDay = state.applied ? state.selectedChange.target+' · '+state.selectedChange.time : first.day+(state.existing?' · '+p.time:'');
-    const desc = state.applied ? state.selectedChange.detail : state.existing ? p.details : first.minutes+' min';
+    const next = change ? change.name : first.name;
+    const nextDay = change ? change.target+' · '+change.time : first.day+(state.existing?' · '+p.time:'');
+    const desc = change ? change.detail : state.existing && state.week===0 ? p.details : first.minutes+' min · '+placeNames[first.environment];
+    const recurring = state.week ? Object.entries(preferences()).filter(([day,place]) => state.days.includes(day) && place!=='flexible') : [];
     const detail = state.detail===null ? '' : '<div class="block"><h2>'+state.detail+'</h2><p class="meta">'+p.purpose+'</p></div>';
     screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+rows.length+' '+(state.activity==='ride'?'rides':'runs'))+
       '<div class="next"><div class="next-top"><span>Next workout</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next"><strong>'+next+'</strong><p>'+desc+'</p></button></div>'+feedback+detail+
       '<section><div class="section-head"><h2>'+(state.week?'Next week':'This week')+'</h2><div class="week-buttons"><button data-week="0" aria-pressed="'+(state.week===0)+'">This week</button><button data-week="1" aria-pressed="'+(state.week===1)+'">Next week</button></div></div>'+
-      '<ul class="sessions">'+sessionRows()+'</ul></section>'+
+      (recurring.length ? '<p class="meta">Using your preferences: '+recurring.map(([day,place]) => placeNames[place]+' on '+day).join(', ')+'.</p>' : '')+
+      '<ul class="sessions">'+sessionRows()+'</ul>'+(state.week?btn('edit-schedule','Edit training preferences','back'):'')+'</section>'+
       (state.calendar ? '<p class="selected-scope">Personal calendar'+(state.invite?' · Work invite enabled':'')+'</p>' : btn('calendar-settings','Connect demo calendar','secondary'));
   }
 
@@ -202,7 +235,7 @@
 
   function coach() {
     const plan = model();
-    const context = state.detail || (state.tab==='training'?'This week':'Your training plan');
+    const context = state.detail || (state.tab==='training'?(state.week?'Next week':'This week'):'Your training plan');
     showDialog('Ask Coach', form('ask','<label>How can I help?<input name="request" placeholder="Ask about your plan…" maxlength="160" required></label>','Preview a change')+
       btn('suggest',plan.prompt,'secondary')+'<p class="meta">This demo shows a scripted workout change.</p>',context);
   }
@@ -210,22 +243,30 @@
   function propose(question) {
     const p = model();
     const rows = sessions();
-    const requestedIndex = rows.findIndex(row => row.name===state.detail && row.note!=='Done');
+    const requestedIndex = scheduledSessions().find(row => row.name===state.detail && row.note!=='Done')?.index ?? -1;
     const scoped = requestedIndex>=0 && requestedIndex!==keyIndex(rows);
     const index = requestedIndex>=0 ? requestedIndex : keyIndex(rows);
     const row = rows[index];
-    const target = p.target;
+    const target = state.activity==='ride' ? row.day : p.target;
     const name = scoped && state.activity==='run' ? row.name : p.updated;
     const minutes = scoped && state.activity==='run' ? row.minutes : p.revisedMinutes;
     const detail = minutes+' min · '+(scoped && state.activity==='run' ? 'Keep the planned effort.' : p.revised);
     const proposed = scoped && state.activity==='run' ? 'Move '+row.name.toLowerCase()+' to Friday' : p.proposed;
-    state.selectedChange = { index, target, time:p.targetTime, name, minutes, detail };
+    const environment = state.activity==='ride' ? 'indoor' : row.environment;
+    const repeat = state.activity==='ride' && Object.entries(state.changes).some(([week,change]) =>
+      Number(week)!==state.week && change.target===target && change.environment===environment);
+    state.selectedChange = { index, target, time:p.targetTime, name, minutes, detail, environment };
     showDialog('Review plan change','<p class="message">'+escape(question)+'</p><div class="block proposal"><h2>'+proposed+'</h2><p>'+detail+'</p><p class="meta">'+(scoped && state.activity==='run' ? 'Keep the focus of the session as planned.' : p.reason)+'</p>'+
       '<p class="calendar"><strong>'+(state.calendar?'Calendar update':'Schedule update')+'</strong><br>'+row.day+' · '+p.time+' → '+target+' · '+p.targetTime+'</p></div>'+
-      '<div class="actions">'+btn('close','Keep current plan','secondary')+btn('apply','Apply to plan')+'</div>',state.detail || 'This week');
+      (state.activity==='ride'?'<label class="check"><input name="remember-location" type="checkbox">'+
+        (repeat?'You’ve switched this ride indoors before. ':'')+'Prefer indoor on '+target+' for future weeks</label>':'')+
+      '<div class="actions">'+btn('close','Keep current plan','secondary')+btn('apply','Apply to plan')+'</div>',state.detail || (state.week?'Next week':'This week'));
   }
 
-  function finish() { state.tab='training'; state.week=0; go('app'); }
+  function finish() {
+    state.currentSchedule ??= schedule();
+    state.tab='training'; state.week=0; go('app');
+  }
 
   root.addEventListener('click', event => {
     const button = event.target.closest('button');
@@ -255,15 +296,21 @@
       case 'allow': dialog.close(); state.health=true; go('scan'); break;
       case 'manual': state.health=false; go('goal'); break;
       case 'finish': state.calendar=false; state.invite=false; finish(); break;
+      case 'edit-schedule': state.editingSchedule=true; go('availability'); break;
+      case 'cancel-schedule': state.editingSchedule=false; go('app'); break;
       case 'calendar-settings':
         showDialog('Calendar settings',form('calendar','<label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Invite my work calendar</label>','Save demo settings'));
         break;
-      case 'next': state.detail=state.applied?state.selectedChange.name:(state.existing?model().next:sessions()[0].name); render(); break;
+      case 'next': state.detail=screen.querySelector('.open-workout strong').textContent; render(); break;
       case 'coach': coach(); break;
       case 'close': dialog.close(); break;
       case 'suggest': propose(model().prompt); break;
       case 'apply':
-        state.applied=true; state.tab='training'; state.week=0; state.detail=null;
+        state.changes[state.week]=state.selectedChange;
+        if (dialogBody.querySelector('[name="remember-location"]')?.checked) {
+          preferences()[state.selectedChange.target]=state.selectedChange.environment;
+        }
+        state.tab='training'; state.detail=null;
         state.planSynced=false;
         state.feedback=state.calendar?'Plan saved · Linked calendar update simulated':'Plan saved';
         render();
@@ -295,8 +342,15 @@
 
   root.addEventListener('change', event => {
     if (event.target.matches('[data-form="availability"] [name="day"]')) {
-      const count = event.target.form.querySelectorAll('[name="day"]:checked').length;
-      event.target.form.querySelector('[data-day-count]').textContent = count+' selected';
+      const form = event.target.form;
+      const selected = [...form.querySelectorAll('[name="day"]:checked')].map(input => input.value);
+      const locations = form.querySelector('[data-day-locations]');
+      const current = new Map([...locations.querySelectorAll('select')].map(select => [select.name, select.value]));
+      form.querySelector('[data-day-count]').textContent = selected.length+' selected';
+      locations.innerHTML = locationFields(selected);
+      for (const select of locations.querySelectorAll('select')) {
+        if (current.has(select.name)) select.value = current.get(select.name);
+      }
       return;
     }
     if (!event.target.matches('[data-form="goal"] [name="activity"]')) return;
@@ -328,7 +382,17 @@
           message.hidden=false;
           return;
         }
-        state.days=selected; state.minutes=fields.get('minutes'); go('draft'); break;
+        state.days=selected;
+        state.minutes=fields.get('minutes');
+        for (const day of selected) preferences()[day]=fields.get('location-'+day);
+        if (state.editingSchedule) {
+          state.editingSchedule=false;
+          state.planSynced=false;
+          go('app');
+        } else {
+          go('draft');
+        }
+        break;
       }
       case 'calendar':
         state.calendar=fields.has('calendar'); state.invite=state.calendar && fields.has('invite');
