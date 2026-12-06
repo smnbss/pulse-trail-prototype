@@ -34,7 +34,7 @@
   const newState = () => ({
     demo: 'setup', page: 'welcome', tab: 'training', accountFlow: 'signup', health: false, activity: 'run',
     goal: '', date: '', goalDrafts: { run: { goal: '', date: '' }, ride: { goal: '', date: '' } },
-    minutes: '60', days: ['Tue','Thu','Sun'], existing: false, week: 0,
+    minutes: '60', days: ['Tue','Thu','Sat','Sun'], existing: false, week: 0,
     detail: null, calendar: false, invite: false, applied: false, selectedChange: null, planSynced: false, feedback: ''
   });
   let state = newState();
@@ -75,32 +75,32 @@
       case 'health':
         screen.innerHTML = btn('account','‹ Back','back')+heading('Start from recent activity','Use the last four weeks of Apple Health workouts as your starting point.','Activity')+
           '<div class="block"><h2>Workouts only</h2><p class="meta">Sport, date, duration, and distance when available.</p></div>'+
-          '<div class="flow-actions">'+btn('health-permission','Connect Apple Health')+btn('manual','Enter training manually','secondary')+'</div>';
+          '<div class="flow-actions">'+btn('health-permission','Connect Apple Health')+btn('manual','Continue without Apple Health','secondary')+'</div>';
         break;
       case 'scan':
         screen.innerHTML = heading('Reading recent workouts','Review what we found before using it in your plan.','Activity')+'<div class="block"><h2>Looking back four weeks</h2><div class="progress-track"><span style="width:70%"></span></div></div>'+btn('review','See sample activity');
         break;
       case 'review':
-        screen.innerHTML = btn('health','‹ Back','back')+heading(state.health?'Review your activity':'Tell us how you train',state.health?'Here’s what the sample history shows.':'Add a starting point for your plan.','Activity')+
-          (state.health?'<div class="split"><div class="block"><strong>3 runs</strong><p class="meta">Typical week</p></div><div class="block"><strong>2 rides</strong><p class="meta">Indoor and outdoor</p></div></div>':'')+
-          form('review','<label>Usual sessions per week<select name="frequency">'+[1,2,3,4,5,6].map(n => '<option'+(n===(state.frequency||3)?' selected':'')+'>'+n+'</option>').join('')+'</select></label>','Set my goal');
+        screen.innerHTML = btn('health','‹ Back','back')+heading('Review your activity','Here’s what the sample history shows.','Activity')+
+          '<div class="split"><div class="block"><strong>3 runs</strong><p class="meta">Typical week</p></div><div class="block"><strong>2 rides</strong><p class="meta">Indoor and outdoor</p></div></div>'+
+          btn('goal','Set my goal');
         break;
       case 'goal': {
         const draft = state.goalDrafts[state.activity];
-        screen.innerHTML = btn('review','‹ Back','back')+heading('What are you training for?','A race, a ride, or a fitness goal all work.','Goal')+
+        screen.innerHTML = btn(state.health?'review':'health','‹ Back','back')+heading('What are you training for?','A race, a ride, or a fitness goal all work.','Goal')+
           form('goal','<label>Sport<select name="activity"><option value="run"'+(state.activity==='run'?' selected':'')+'>Running</option><option value="ride"'+(state.activity==='ride'?' selected':'')+'>Cycling</option></select></label>'+
           '<label>Goal<input name="goal" value="'+escape(draft.goal)+'" placeholder="'+model().goalExample+'" maxlength="70" required></label>'+
           '<label>Target date (optional)<input name="date" type="date" value="'+escape(draft.date)+'"></label>','Set my availability');
         break;
       }
       case 'availability':
-        screen.innerHTML = btn('goal','‹ Back','back')+heading('When can you train?','Choose the days you want in your first draft.','Schedule')+
-          form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div></fieldset>'+
+        screen.innerHTML = btn('goal','‹ Back','back')+heading('When can you train?','Tap the days to adjust your first week.','Schedule')+
+          form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div><p class="meta" data-day-count aria-live="polite">'+state.days.length+' selected</p></fieldset>'+
           '<label>Typical time per session<select name="minutes">'+['30','45','60','90'].map(value => '<option value="'+value+'"'+(state.minutes===value?' selected':'')+'>'+value+' minutes</option>').join('')+'</select></label>','Preview my week');
         break;
       case 'draft':
         screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal),'Plan')+
-          '<div class="block"><h2>'+state.days.length+' training sessions</h2><p class="meta">Recent routine: '+state.frequency+' sessions per week'+(state.date?' · Goal date '+escape(state.date):'')+'</p></div>'+
+          '<div class="block"><h2>'+state.days.length+(state.days.length===1?' training session':' training sessions')+'</h2><p class="meta">'+state.days.join(' · ')+(state.date?' · Goal date '+escape(state.date):'')+'</p></div>'+
           '<ul class="sessions">'+sessionRows(false)+'</ul><div class="flow-actions">'+btn('calendar','Approve and plan calendar')+btn('availability','Edit availability','secondary')+'</div>';
         break;
       case 'calendar':
@@ -234,9 +234,9 @@
       case 'health-permission':
         showDialog('Allow workout access?','<p class="copy">Pulse Trail would read recent workouts to personalize your draft.</p><div class="actions">'+btn('deny','Don’t allow','secondary')+btn('allow','Allow in demo')+'</div>','Apple Health');
         break;
-      case 'deny': dialog.close(); state.health=false; go('review'); break;
+      case 'deny': dialog.close(); state.health=false; go('goal'); break;
       case 'allow': dialog.close(); state.health=true; go('scan'); break;
-      case 'manual': state.health=false; go('review'); break;
+      case 'manual': state.health=false; go('goal'); break;
       case 'finish': state.calendar=false; state.invite=false; finish(); break;
       case 'calendar-settings':
         showDialog('Calendar settings',form('calendar','<label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Invite my work calendar</label>','Save demo settings'));
@@ -277,6 +277,11 @@
   });
 
   root.addEventListener('change', event => {
+    if (event.target.matches('[data-form="availability"] [name="day"]')) {
+      const count = event.target.form.querySelectorAll('[name="day"]:checked').length;
+      event.target.form.querySelector('[data-day-count]').textContent = count+' selected';
+      return;
+    }
     if (!event.target.matches('[data-form="goal"] [name="activity"]')) return;
     const form = event.target.form;
     rememberGoal(form);
@@ -291,7 +296,6 @@
     event.preventDefault();
     const fields = new FormData(event.target);
     switch (event.target.dataset.form) {
-      case 'review': state.frequency=Number(fields.get('frequency')); go('goal'); break;
       case 'goal':
         state.activity=fields.get('activity');
         rememberGoal(event.target);
@@ -301,9 +305,9 @@
         break;
       case 'availability': {
         const selected = fields.getAll('day');
-        if (selected.length<2) {
+        if (selected.length===0) {
           const message = event.target.querySelector('.error');
-          message.textContent='Pick at least two training days for this demo.';
+          message.textContent='Choose at least one training day.';
           message.hidden=false;
           return;
         }
