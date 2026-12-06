@@ -111,6 +111,8 @@ body { margin: 0; background: #0e1419; }
 #prototype .load-fill,#prototype .load-done { position:absolute; inset:auto 0 0; border-radius:3px; background:var(--btn); }
 #prototype .load-done { background:var(--success); }
 #prototype .load-legend { display:flex; flex-wrap:wrap; gap:5px 13px; font-size:11px; color:var(--muted); margin-top:8px; }
+#prototype .sunday-review { border-color:var(--blue); background:var(--soft); }
+#prototype .sunday-review .copy { margin:5px 0 9px; }
 #prototype .plan-key::before,#prototype .done-key::before { content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin-inline-end:4px; background:var(--btn); }
 #prototype .done-key::before { background:var(--success); }
 #prototype .sessions.workout-cards { display:grid; gap:7px; }

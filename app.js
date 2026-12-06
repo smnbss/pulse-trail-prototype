@@ -50,7 +50,8 @@
     strength: { enabled:false, days:[], minutes:30, venue:'flexible', time:'' },
     existing: false, week: 0,
     detail: null, detailIndex: null, dayFilter: null, calendar: false, invite: false, changes: {}, selectedChange: null,
-    environments: { run: {}, ride: {} }, currentSchedule: null, editingSchedule: false, planSynced: false, feedback: ''
+    environments: { run: {}, ride: {} }, currentSchedule: null, editingSchedule: false,
+    sundayReview: null, planSynced: false, feedback: ''
   });
   let state = newState();
   const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -204,6 +205,11 @@
 
   function scheduledSessions(week = state.week) {
     const rows = sessions(week);
+    const review = week===1 && state.sundayReview?.approved && state.sundayReview.change;
+    if (review) {
+      const row = rows.find(row => row.index===review.index && row.day===review.day && row.name===review.name);
+      if (row) Object.assign(row,{ minutes:review.minutes, time:review.time, blocks:undefined, note:'Sunday update' });
+    }
     const change = state.changes[week];
     if (change) {
       rows.splice(change.index, 1, {
@@ -228,6 +234,7 @@
     const location = row.strength
       ? strengthVenues[row.venue]+(row.time?' · '+row.time:'')
       : placeNames[row.environment];
+    if (!row.strength && row.time) return '<p class="meta location-label">'+location+' · '+row.time+'</p>';
     return row.name.startsWith(location+' ') ? '' : '<p class="meta location-label">'+location+'</p>';
   }
 
@@ -324,6 +331,41 @@
       workoutProfile(blocks,true)+'<ol class="profile-steps">'+steps+'</ol></section>';
   }
 
+  function sundayReviewCard() {
+    const status = state.sundayReview?.approved ? 'Next week approved' : state.sundayReview ? 'Original week kept' : 'Review next week';
+    return '<section class="block sunday-review"><div class="section-head"><h2>'+status+'</h2><span>Weekly review</span></div>'+
+      '<p class="meta">Sunday at 6:00 PM · Local time</p>'+
+      '<p class="copy">Review suggestions based on completed workouts, availability, and preferences.</p>'+
+      btn('sunday-review',state.sundayReview?'View Sunday review':'Preview Sunday review','secondary')+'</section>';
+  }
+
+  function reviewSuggestion() {
+    const next = scheduledSessions(1);
+    // The sample calendar has a conflict on one weekday. Leave the weekend and strength blocks in place.
+    const row = next.find(row => !row.strength && !['Sat','Sun'].includes(row.day) && row.minutes>20);
+    return row ? {
+      index:row.index, day:row.day, name:row.name, previousMinutes:row.minutes,
+      minutes:row.minutes-10, previousTime:row.time || '6:30 PM', time:'7:15 PM'
+    } : null;
+  }
+
+  function showSundayReview() {
+    const current = scheduledSessions(0);
+    const completed = current.filter(row => row.note==='Done').length;
+    const change = state.sundayReview ? state.sundayReview.change : reviewSuggestion();
+    const summary = '<p class="copy">This week: '+completed+' of '+current.length+
+      ' sessions marked complete in the demo. Using your saved training days and preferences.</p>';
+    const proposal = change ? '<div class="block proposal"><h2>'+change.day+' · '+change.name+'</h2>'+
+      '<p>'+change.previousTime+' · '+change.previousMinutes+' min → '+change.time+' · '+change.minutes+' min</p>'+
+      '<p class="meta">A sample calendar conflict leaves a shorter slot that evening.</p></div>' :
+      '<div class="block proposal"><h2>Keep next week as planned</h2><p>No adjustments suggested for this schedule.</p></div>';
+    const calendar = state.calendar && change ? '<p class="meta">Personal calendar · Update the linked workout block'+
+      (state.invite?' and keep the work invite.':'.')+'</p>' : '';
+    const actions = state.sundayReview?.approved ? btn('close','Done') :
+      '<div class="actions">'+btn('keep-sunday','Keep original week','secondary')+btn('approve-sunday','Approve next week')+'</div>';
+    showDialog('Sunday review',summary+proposal+calendar+actions,'Next week · Sunday at 6:00 PM');
+  }
+
   function renderApp() {
     const p = model();
     const feedback = state.feedback ? '<p class="success-note" role="status">'+state.feedback+'</p>' : '';
@@ -351,13 +393,14 @@
     const change = state.changes[state.week];
     const first = state.existing && state.week===0 ? rows[keyIndex(rows)] : scheduledSessions()[0];
     const next = change ? change.name : first.name;
-    const nextDay = change ? change.target+' · '+change.time : first.day+(state.existing?' · '+p.time:'');
+    const nextDay = change ? change.target+(change.time?' · '+change.time:'') : first.day+(first.time?' · '+first.time:state.existing?' · '+p.time:'');
     const desc = change ? change.detail : state.existing && state.week===0 ? p.details :
       first.minutes+' min · '+(first.strength?strengthVenues[first.venue]:placeNames[first.environment]);
     const strengthCount = rows.filter(row => row.strength).length;
     const recurring = state.week ? Object.entries(preferences()).filter(([day,place]) => state.days.includes(day) && place!=='flexible') : [];
     screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+(rows.length-strengthCount)+' '+(state.activity==='ride'?'rides':'runs')+(strengthCount?' · '+strengthCount+' strength':''))+
       '<div class="section-head"><h2>Training week</h2><div class="week-buttons"><button data-week="0" aria-pressed="'+(state.week===0)+'">This week</button><button data-week="1" aria-pressed="'+(state.week===1)+'">Next week</button></div></div>'+
+      sundayReviewCard()+
       (recurring.length ? '<p class="meta">Using your preferences: '+recurring.map(([day,place]) => placeNames[place]+' on '+day).join(', ')+'.</p>' : '')+
       weekOverview(scheduledSessions())+
       '<div class="next"><div class="next-top"><span>'+(state.week?'First planned workout':'Next workout')+'</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next" data-next-id="'+(change?.index ?? first.index)+'"><strong>'+next+'</strong><p>'+desc+'</p></button>'+
@@ -454,6 +497,19 @@
       case 'next': state.detail=button.querySelector('strong').textContent; state.detailIndex=Number(button.dataset.nextId); render(); break;
       case 'clear-day': state.dayFilter=null; render(); break;
       case 'clear-detail': state.detail=null; state.detailIndex=null; render(); break;
+      case 'sunday-review': showSundayReview(); break;
+      case 'keep-sunday':
+      case 'approve-sunday': {
+        const approved = button.dataset.act==='approve-sunday';
+        const change = state.sundayReview ? state.sundayReview.change : reviewSuggestion();
+        state.sundayReview = { approved, change };
+        state.week=1; state.detail=null; state.detailIndex=null; state.dayFilter=null;
+        if (approved) state.planSynced=false;
+        state.feedback = approved ? (state.calendar && change?'Next week approved · Calendar update simulated':'Next week approved') : 'Original week kept';
+        dialog.close();
+        render();
+        break;
+      }
       case 'coach': coach(); break;
       case 'close': dialog.close(); break;
       case 'suggest': propose(model().prompt); break;
