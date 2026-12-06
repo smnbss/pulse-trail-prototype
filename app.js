@@ -10,24 +10,24 @@
       title: 'Marathon build', week: 'Week 5 of 14', goal: 'Spring marathon', goalExample: 'Finish my first marathon', next: 'Marathon-pace run',
       details: '55 min · Warm up, then 3 × 8 min at marathon pace.',
       purpose: 'Practice settling into race effort.',
-      sessions: [{ day: 'Tue', name: 'Easy run', note: 'Done' }, { day: 'Thu', name: 'Marathon-pace run', note: 'Key session' }, { day: 'Sun', name: 'Long run', note: '80 min' }],
+      sessions: [{ day: 'Tue', name: 'Easy run', minutes: 35, note: 'Done' }, { day: 'Thu', name: 'Marathon-pace run', minutes: 55, note: 'Key session' }, { day: 'Sun', name: 'Long run', minutes: 80 }],
       later: ['Easy run', 'Steady run', 'Long run'], time: '7:00 AM', target: 'Fri', targetTime: '7:00 AM',
       prompt: 'Can I move my pace run and keep Sunday’s long run?',
       proposed: 'Move the pace run to Friday', updated: 'Marathon-pace run',
       reason: 'Shorten the pace block to leave more recovery before Sunday’s long run.',
-      revised: '45 min · Warm up, then 2 × 8 min at marathon pace.',
+      revisedMinutes: 45, revised: 'Warm up, then 2 × 8 min at marathon pace.',
       metric: '35 min completed this week'
     },
     ride: {
       title: 'Cycling build', week: 'Week 3 of 8', goal: 'Spring cycling event', goalExample: 'Finish my first 100 km ride', next: 'Outdoor endurance ride',
       details: '90 min · Steady endurance effort.',
       purpose: 'Build time at a sustainable effort.',
-      sessions: [{ day: 'Tue', name: 'Indoor intervals', note: 'Done' }, { day: 'Sat', name: 'Outdoor endurance ride', note: 'Key session' }, { day: 'Sun', name: 'Recovery spin', note: '30 min' }],
+      sessions: [{ day: 'Tue', name: 'Indoor intervals', minutes: 50, note: 'Done' }, { day: 'Sat', name: 'Outdoor endurance ride', minutes: 90, note: 'Key session' }, { day: 'Sun', name: 'Recovery spin', minutes: 30 }],
       later: ['Indoor intervals', 'Outdoor endurance ride', 'Recovery spin'], time: '9:00 AM', target: 'Sat', targetTime: '7:00 AM',
       prompt: 'Rain Saturday. Can I do this ride indoors at 7?',
       proposed: 'Ride indoors at 7:00 AM', updated: 'Indoor endurance ride',
       reason: 'A shorter trainer session keeps the endurance focus.',
-      revised: '60 min · Steady endurance effort on the trainer.',
+      revisedMinutes: 60, revised: 'Steady endurance effort on the trainer.',
       metric: '50 min completed this week'
     }
   };
@@ -113,7 +113,8 @@
     if (state.existing && state.week===0) return plan.sessions.map(row => ({...row}));
     return state.days.map((day,index) => ({
       day, name:plan.later[index%plan.later.length],
-      note:index===1 ? 'Key session' : state.minutes+' min'
+      minutes:Number(state.minutes),
+      note:index===1 ? 'Key session' : ''
     }));
   }
 
@@ -126,13 +127,15 @@
     const rows = sessions();
     if (state.applied && state.week===0) {
       rows.splice(state.selectedChange.index, 1, {
-        day:state.selectedChange.target, name:state.selectedChange.name, note:'Updated'
+        day:state.selectedChange.target, name:state.selectedChange.name,
+        minutes:state.selectedChange.minutes, note:'Updated'
       });
       rows.sort((a,b) => days.indexOf(a.day)-days.indexOf(b.day));
     }
     return rows.map((row,index) => '<li><span class="day">'+row.day+'</span>'+
       (interactive && state.week===0 ? '<button data-detail="'+index+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
-      '<span class="tag '+(row.note==='Done'?'complete':row.note==='Key session'?'key':'')+'">'+row.note+'</span></li>').join('');
+      '<span class="session-meta"><span class="duration">'+row.minutes+' min</span>'+
+      (row.note ? '<span class="tag '+(row.note==='Done'?'complete':row.note==='Key session'?'key':'')+'">'+row.note+'</span>' : '')+'</span></li>').join('');
   }
 
   function renderApp() {
@@ -185,9 +188,10 @@
     const row = rows[index];
     const target = p.target;
     const name = scoped && state.activity==='run' ? row.name : p.updated;
-    const detail = scoped && state.activity==='run' ? 'Keep the workout duration and effort.' : p.revised;
+    const minutes = scoped && state.activity==='run' ? row.minutes : p.revisedMinutes;
+    const detail = minutes+' min · '+(scoped && state.activity==='run' ? 'Keep the planned effort.' : p.revised);
     const proposed = scoped && state.activity==='run' ? 'Move '+row.name.toLowerCase()+' to Friday' : p.proposed;
-    state.selectedChange = { index, target, time:p.targetTime, name, detail };
+    state.selectedChange = { index, target, time:p.targetTime, name, minutes, detail };
     showDialog('Review plan change','<p class="message">'+escape(question)+'</p><div class="block proposal"><h2>'+proposed+'</h2><p>'+detail+'</p><p class="meta">'+(scoped && state.activity==='run' ? 'Keep the focus of the session as planned.' : p.reason)+'</p>'+
       '<p class="calendar"><strong>'+(state.calendar?'Calendar update':'Schedule update')+'</strong><br>'+row.day+' · '+p.time+' → '+target+' · '+p.targetTime+'</p></div>'+
       '<div class="actions">'+btn('close','Keep current plan','secondary')+btn('apply','Apply to plan')+'</div>',state.detail || 'This week');

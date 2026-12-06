@@ -29,6 +29,8 @@
 #prototype .sessions .day { font-size:12px; color:var(--muted); }
 #prototype .sessions strong { font-size:14px; font-weight:580; }
 #prototype .sessions .tag { font-size:11px; color:var(--muted); text-align:right; }
+#prototype .sessions .session-meta { display:grid; justify-items:end; gap:1px; white-space:nowrap; }
+#prototype .sessions .duration { font-size:13px; font-variant-numeric:tabular-nums; }
 #prototype .sessions .complete, #prototype .complete { color:var(--success); }
 #prototype .sessions .key { color:var(--blue); }
 #prototype .dock { margin: 0 11px 12px; display:flex; align-items:stretch; gap:6px; }
