@@ -50,7 +50,7 @@
   const blank = () => ({
     page: 'welcome', tab: 'week', goalId: null, dateMode: 'weeks', weeks: null, raceDate: '',
     days: null, minutes: null, calendar: true, invite: false,
-    level: 'regular', more: false, health: false, injury: false, timeOfDay: null, targetTime: null, strength: { enabled: false },
+    level: 'regular', more: false, where: 'mixed', envPref: {}, envLearn: {}, health: false, injury: false, timeOfDay: null, targetTime: null, strength: { enabled: false },
     planStart: PLAN_START, todayWeek: 1, todayDay: null, viewWeek: 1, selectedDay: null,
     overrides: {}, review: null, undo: null, scenario: 'setup', sheet: null, firstRun: false
   });
@@ -88,7 +88,24 @@
     if (state.timeOfDay === 'morning') return weekend ? '8:00 AM' : strength ? '6:45 AM' : '6:30 AM';
     return weekend ? '8:30 AM' : strength ? '7:00 PM' : '6:00 PM';
   }
+  const RACE_MIN = { '5k': 28, '10k': 55, half: 120, marathon: 225 };
+  function raceInfo() {
+    if (state.dateMode !== 'date' || !state.raceDate) return null;
+    const diff = Math.round((Date.parse(state.raceDate) - state.planStart) / 864e5);
+    if (diff < 0) return null;
+    const g = goal(), tt = state.targetTime && state.targetTime.split(':').map(Number);
+    return { week: Math.floor(diff / 7) + 1, day: DAYS[diff % 7], minutes: tt ? tt[0] * 60 + tt[1] : RACE_MIN[g.id] || 60 };
+  }
   function baseSessions(week) {
+    const race = raceInfo();
+    const rows = trainingSessions(week);
+    if (!race || week !== race.week || !RACE_MIN[goal().id]) return rows;
+    const ri = DAYS.indexOf(race.day), g = goal();
+    const kept = rows.filter(r => DAYS.indexOf(r.day) < ri - 1 && r.type !== 'long');
+    kept.push({ id: week + '-race', week, day: race.day, type: 'race', sport: g.sport, name: g.label + ' race', minutes: race.minutes, env: 'outdoor', time: '9:00 AM', status: 'planned' });
+    return kept;
+  }
+  function trainingSessions(week) {
     const g = goal(), days = planDays(), f = loadFactor(week), mins = planMinutes();
     const pref = g.sport === 'ride' ? ['Sat', 'Sun'] : ['Sun', 'Sat'];
     const longDay = days.includes(pref[0]) ? pref[0] : days.includes(pref[1]) ? pref[1] : days[days.length - 1];
@@ -109,7 +126,7 @@
         : { easy: 'Easy run', recovery: 'Recovery run', long: 'Long run', key: keyName(week) };
       return {
         id: week + '-' + index, week, day, type, sport: g.sport, name: names[type], minutes,
-        env: g.sport === 'ride' ? (DAYS.indexOf(day) < 5 ? 'indoor' : 'outdoor') : 'outdoor',
+        env: g.sport === 'ride' ? (state.envPref[day] || (state.where === 'indoor' ? 'indoor' : state.where === 'outdoor' ? 'outdoor' : DAYS.indexOf(day) < 5 ? 'indoor' : 'outdoor')) : 'outdoor',
         time: slotTime(day), status: 'planned'
       };
     });
@@ -121,28 +138,46 @@
     }
     return rows;
   }
-  function blocksFor(s) {
-    const m = s.minutes;
-    if (s.type === 'strength') return [{ label: 'Strength work', minutes: m, effort: 'strength' }];
-    if (s.type === 'recovery') return [{ label: 'Easy spin', minutes: m, effort: 'easy' }];
-    const warm = Math.max(5, Math.round(m * .12 / 5) * 5);
-    if (s.type === 'key') {
-      const main = m - 2 * warm, unit = 7, reps = Math.max(2, Math.min(6, Math.floor(main / unit)));
-      const work = Math.max(3, Math.round(main / reps * .7)), rec = Math.max(1, Math.round(main / reps) - work);
-      const blocks = [{ label: 'Warm-up', minutes: warm, effort: 'easy' }];
-      for (let i = 0; i < reps; i++) {
-        blocks.push({ label: 'Work interval', minutes: work, effort: 'hard' });
-        if (i < reps - 1) blocks.push({ label: 'Recovery', minutes: rec, effort: 'easy' });
-      }
-      blocks.push({ label: 'Cool-down', minutes: Math.max(3, m - warm - blocks.slice(1).reduce((t, b) => t + b.minutes, 0)), effort: 'easy' });
-      return blocks;
+  function repeats(main, work, rec, label, cue, effort = 'hard') {
+    const reps = Math.max(2, Math.min(8, Math.floor((main + rec) / (work + rec))));
+    const out = [];
+    for (let i = 0; i < reps; i++) {
+      out.push({ label, minutes: work, effort, cue });
+      if (i < reps - 1) out.push({ label: 'Recovery', minutes: rec, effort: 'easy', cue: 'Walk or jog, breathe down' });
     }
-    const mainLabel = s.type === 'long' ? 'Steady endurance' : 'Easy effort';
-    return [
-      { label: 'Warm-up', minutes: warm, effort: 'easy' },
-      { label: mainLabel, minutes: m - 2 * warm, effort: s.type === 'long' ? 'steady' : 'easy' },
-      { label: 'Cool-down', minutes: warm, effort: 'easy' }
-    ];
+    return out;
+  }
+  function blocksFor(s) {
+    const m = s.minutes, ride = s.sport === 'ride';
+    if (s.type === 'strength') return [{ label: 'Strength work', minutes: m, effort: 'strength', cue: 'Controlled reps, stop 2 short of failure' }];
+    if (s.type === 'race') return [{ label: 'Race', minutes: m, effort: 'hard', cue: 'Start easy, finish strong' }];
+    if (s.type === 'recovery') return [{ label: ride ? 'Easy spin' : 'Easy jog', minutes: m, effort: 'easy', cue: 'You can talk in full sentences' }];
+    const warm = Math.max(5, Math.round(m * .12 / 5) * 5), main = Math.max(5, m - 2 * warm);
+    const wrap = body => {
+      const used = body.reduce((t, b) => t + b.minutes, 0);
+      return [{ label: 'Warm-up', minutes: warm, effort: 'easy', cue: 'Easy, build gradually' }, ...body, { label: 'Cool-down', minutes: Math.max(3, m - warm - used), effort: 'easy', cue: 'Easy until your breathing settles' }];
+    };
+    if (s.type === 'key') {
+      const n = s.name;
+      if (/vo2/i.test(n)) return wrap(repeats(main, 3, 3, '3 min hard', 'Hard, about 8 out of 10'));
+      if (/sweet/i.test(n)) return wrap(repeats(main, Math.min(12, Math.max(8, Math.round(main / 3))), 5, 'Sweet spot', 'Hard but steady, about 7 out of 10', 'steady'));
+      if (/interval run/i.test(n)) return wrap(repeats(main, 3, 2, '3 min hard', 'Hard, about 8 out of 10'));
+      if (/fartlek/i.test(n)) return wrap(repeats(main, 1, 2, '1 min surge', 'Quick, about 7 out of 10'));
+      if (/run-walk/i.test(n)) return [{ label: 'Brisk walk', minutes: 5, effort: 'easy', cue: 'Warm up your legs' }, ...repeats(Math.max(10, m - 10), 1, 2, '1 min easy run', 'Slow enough to chat', 'steady').map(b => b.label === 'Recovery' ? { ...b, label: '2 min walk', cue: 'Walk, breathe down' } : b), { label: 'Cool-down walk', minutes: 5, effort: 'easy', cue: 'Easy' }];
+      if (/marathon-pace|race-pace/i.test(n)) return wrap([{ label: /race-pace/i.test(n) ? 'Race pace' : 'Marathon pace', minutes: main, effort: 'steady', cue: 'Goal race effort, controlled' }]);
+      if (/tempo/i.test(n)) return wrap([{ label: 'Tempo', minutes: main, effort: 'hard', cue: 'Comfortably hard, about 7 out of 10' }]);
+      if (/opener/i.test(n)) return wrap(repeats(main, 2, 2, '2 min opener', 'Smooth and quick, about 7 out of 10'));
+      return wrap(repeats(main, 3, 2, '3 min hard', 'Hard, about 8 out of 10'));
+    }
+    return wrap([{ label: s.type === 'long' ? 'Steady endurance' : 'Easy effort', minutes: main, effort: s.type === 'long' ? 'steady' : 'easy', cue: s.type === 'long' ? 'Conversational, fuel every 40 min' : 'You can talk in full sentences' }]);
+  }
+  function prescription(s) {
+    if (s.type !== 'key') return '';
+    const work = s.blocks.filter(b => b.effort === 'hard' || (b.effort === 'steady' && b.label !== 'Warm-up'));
+    if (!work.length) return '';
+    if (work.length === 1) return work[0].minutes + ' min ' + work[0].label.toLowerCase();
+    const w = work[0];
+    return work.length + ' × ' + (/^\d/.test(w.label) ? w.label : w.minutes + ' min ' + w.label.toLowerCase());
   }
   function weekSessions(week) {
     const patch = state.overrides[week] || {};
@@ -153,7 +188,7 @@
       const row = { ...s, ...o };
       if (!o.status) {
         if (pastWeek) row.status = 'done';
-        else if (week === state.todayWeek && DAYS.indexOf(row.day) < todayIdx) row.status = 'done';
+        else if (week === state.todayWeek && DAYS.indexOf(row.day) < todayIdx && !o.day) row.status = 'done';
       }
       row.blocks = blocksFor(row);
       row.moved = !!o.day && o.day !== s.day;
@@ -189,13 +224,13 @@
       '<div class="hero-art" aria-hidden="true"><svg viewBox="0 0 320 180" preserveAspectRatio="none"><defs><linearGradient id="tr" x1="0" x2="1"><stop offset="0" stop-color="#7FB0E0" stop-opacity="0"/><stop offset=".6" stop-color="#7FB0E0"/><stop offset="1" stop-color="#F08A5D"/></linearGradient></defs>' +
       '<path class="trail" d="M0 140C40 140 50 70 90 80s50 70 90 40 40-90 80-80 40 30 60 20" fill="none" stroke="url(#tr)" stroke-width="4" stroke-linecap="round"/><circle cx="320" cy="60" r="6" fill="#F08A5D"/></svg></div>' +
       '<div class="welcome-copy"><p class="eyebrow">Pulse Trail</p><h1>Your week,<br>planned.</h1></div>' +
-      '<div class="welcome-actions"><button class="google-btn" data-act="signin">' + ICON.google + 'Continue with Google</button></div></section>';
+      '<div class="welcome-actions"><button class="google-btn" data-act="signin">' + ICON.google + 'Continue with Google</button><p class="fine">Your plan is backed up to your Google Drive.</p></div></section>';
   }
 
   function viewGoal() {
-    const groups = ['Running', 'Cycling'].map(name => '<h2 class="group">' + name + '</h2><div class="goal-grid">' +
+    const groups = ['Running', 'Cycling'].map(name => '<h2 class="group gh"><span class="gi">' + ICON[name === 'Running' ? 'run' : 'ride'] + '</span>' + name + '</h2><div class="goal-grid">' +
       GOALS.filter(x => x.group === name).map(x => '<button class="goal-card" data-act="goal" data-id="' + x.id + '" aria-pressed="' + (state.goalId === x.id) + '">' +
-        '<span class="gi">' + ICON[x.sport] + '</span><strong>' + x.label + '</strong></button>').join('') + '</div>').join('');
+        '<strong>' + x.label + '</strong></button>').join('') + '</div>').join('');
     return '<section class="onboard">' + steps(1, 2) + '<h1>What are you<br>training for?</h1>' + groups + '</section>';
   }
 
@@ -205,7 +240,7 @@
     return '<h2 class="group">When is it?</h2><div class="chips" role="group" aria-label="Target timeframe">' +
       options.map(n => '<button class="chip" data-act="weeks" data-v="' + n + '" aria-pressed="' + (state.dateMode === 'weeks' && totalWeeks() === n) + '">' + n + ' weeks' + (n === g.weeks ? '<em>Recommended</em>' : '') + '</button>').join('') +
       '<button class="chip" data-act="no-date" aria-pressed="' + (state.dateMode === 'none') + '">No date</button>' +
-      '<button class="chip" data-act="pick-date" aria-pressed="' + (state.dateMode === 'date') + '">Pick a date</button></div>' +
+      '<button class="chip" data-act="pick-date" aria-pressed="' + (state.dateMode === 'date') + '">' + (state.dateMode === 'date' && state.raceDate ? fmt(new Date(state.raceDate), { weekday: 'short', day: 'numeric', month: 'short' }) : 'Pick a date') + '</button></div>' +
       (state.dateMode === 'date' ? '<label class="date-field">Event date<input type="date" name="raceDate" value="' + esc(state.raceDate) + '" min="2026-12-14"></label>' : '');
   }
 
@@ -229,10 +264,13 @@
   function injuryRow() {
     return '<label class="switch-row"><span><strong>Coming back from an injury</strong></span><input type="checkbox" role="switch" name="injury"' + (state.injury ? ' checked' : '') + '></label>';
   }
-  function moreBlock() {
-    const body = !state.more ? '' :
-      '<h2 class="group">Time of day</h2><div class="segment" role="group" aria-label="Time of day">' + [['morning', 'Morning'], ['evening', 'Evening']].map(([v, l]) => '<button data-act="tod" data-v="' + v + '" aria-pressed="' + (state.timeOfDay === v) + '">' + l + '</button>').join('') + '</div>' +
+  function optionRows() {
+    return '<h2 class="group">Time of day</h2><div class="segment" role="group" aria-label="Time of day">' + [['morning', 'Morning'], ['evening', 'Evening']].map(([v, l]) => '<button data-act="tod" data-v="' + v + '" aria-pressed="' + (state.timeOfDay === v) + '">' + l + '</button>').join('') + '</div>' +
+      (goal().sport === 'ride' ? '<h2 class="group">Where you ride</h2><div class="segment" role="group" aria-label="Where you ride">' + [['mixed', 'Mixed'], ['indoor', 'Indoor'], ['outdoor', 'Outdoor']].map(([v, l]) => '<button data-act="where" data-v="' + v + '" aria-pressed="' + (state.where === v) + '">' + l + '</button>').join('') + '</div>' : '') +
       '<label class="switch-row"><span><strong>Add strength sessions</strong></span><input type="checkbox" role="switch" name="strength"' + (state.strength.enabled ? ' checked' : '') + '></label>';
+  }
+  function moreBlock() {
+    const body = !state.more ? '' : optionRows();
     return '<button class="more-btn" data-act="more" aria-expanded="' + state.more + '">More options<span aria-hidden="true">' + (state.more ? '−' : '+') + '</span></button>' + body;
   }
   function healthRow() {
@@ -266,8 +304,9 @@
   }
 
   function readyCard() {
-    return '<div class="ready-card"><p class="eyebrow">Plan ready</p><strong class="rc-title">' + totalWeeks() + ' weeks to your ' + esc(goal().label.toLowerCase()) + '</strong>' + loadChart(1) +
-      '<label class="switch-row"><span><strong>Add to Google Calendar</strong></span><input type="checkbox" role="switch" name="calendar"' + (state.calendar ? ' checked' : '') + '></label></div>';
+    return '<div class="ready-card"><p class="eyebrow">Plan ready</p><strong class="rc-title">' + totalWeeks() + ' weeks to your ' + esc(goal().label.toLowerCase()) + '</strong>' + (raceInfo() ? '<small class="rc-sub">Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</small>' : '') +
+      '<label class="switch-row"><span><strong>Add to Google Calendar</strong></span><input type="checkbox" role="switch" name="calendar"' + (state.calendar ? ' checked' : '') + '></label>' +
+      (state.calendar ? '<label class="switch-row"><span><strong>Invite my work calendar</strong></span><input type="checkbox" role="switch" name="s-invite"' + (state.invite ? ' checked' : '') + '></label>' : '') + '</div>';
   }
 
   // ---- App: Week tab -----------------------------------------------------------
@@ -275,7 +314,7 @@
     const todayIdx = week === state.todayWeek && state.todayDay ? DAYS.indexOf(state.todayDay) : -1;
     return '<div class="strip" role="group" aria-label="Days of the week">' + DAYS.map((d, i) => {
       const day = rows.filter(r => r.day === d);
-      const dots = day.map(r => '<i class="dot e-' + (r.type === 'key' ? 'hard' : r.type === 'long' ? 'steady' : r.type === 'strength' ? 'strength' : 'easy') + (r.status === 'done' ? ' done' : r.status === 'skipped' ? ' skip' : '') + '"></i>').join('');
+      const dots = day.map(r => '<i class="dot e-' + (r.type === 'key' || r.type === 'race' ? 'hard' : r.type === 'long' ? 'steady' : r.type === 'strength' ? 'strength' : 'easy') + (r.status === 'done' ? ' done' : r.status === 'skipped' ? ' skip' : '') + '"></i>').join('');
       return '<button class="strip-day' + (i === todayIdx ? ' today' : '') + '" data-act="select-day" data-day="' + d + '" aria-pressed="' + (state.selectedDay === d) + '" aria-label="' + FULL[i] + ', ' + (day.length ? day.map(r => r.name).join(', ') : 'rest day') + '">' +
         '<span>' + d.slice(0, 1) + '</span><b>' + dateOf(week, d).getUTCDate() + '</b><span class="dots">' + (dots || '<i class="dot none"></i>') + '</span></button>';
     }).join('') + '</div>';
@@ -284,8 +323,8 @@
   function sessionCard(s) {
     const state_ = s.status === 'done' ? '<span class="badge ok">' + ICON.check + 'Done</span>' : s.status === 'skipped' ? '<span class="badge">Skipped</span>' : s.moved ? '<span class="badge moved">Moved</span>' : s.type === 'key' ? '<span class="badge key">Key</span>' : '';
     return '<button class="session ' + s.status + '" data-act="open" data-id="' + s.id + '" aria-label="' + esc(s.name + ', ' + dayLabel(s.week, s.day) + ', ' + s.minutes + ' minutes') + '">' +
-      '<span class="s-ico e-' + (s.type === 'key' ? 'hard' : s.type === 'long' ? 'steady' : s.type === 'strength' ? 'strength' : 'easy') + '">' + sportIcon(s) + '</span>' +
-      '<span class="s-main"><strong>' + esc(s.name) + '</strong><small>' + s.time + ' · ' + (s.sport === 'ride' ? (s.env === 'indoor' ? 'Indoor' : 'Outdoor') : 'Outdoor') + '</small></span>' +
+      '<span class="s-ico e-' + (s.type === 'key' || s.type === 'race' ? 'hard' : s.type === 'long' ? 'steady' : s.type === 'strength' ? 'strength' : 'easy') + '">' + sportIcon(s) + '</span>' +
+      '<span class="s-main"><strong>' + esc(s.name) + '</strong>' + (prescription(s) ? '<small class="rx">' + prescription(s) + '</small>' : '') + '<small>' + fmt(dateOf(s.week, s.day), { weekday: 'short', day: 'numeric' }) + ' · ' + s.time + ' · ' + (s.sport === 'ride' ? (s.env === 'indoor' ? 'Indoor' : 'Outdoor') : 'Outdoor') + '</small></span>' +
       '<span class="s-side"><b>' + s.minutes + ' min</b>' + state_ + '</span>' + profile(s.blocks) + '</button>';
   }
 
@@ -294,7 +333,7 @@
     if (!r) return '';
     if (r.status === 'approved') return '<div class="banner ok">' + ICON.check + '<span><strong>Next week approved</strong><small>Calendar updated</small></span></div>';
     if (r.status === 'kept') return '<div class="banner"><span><strong>Next week kept as planned</strong></span></div>';
-    return '<div class="banner review"><span class="b-text"><small>Sunday 6:00 PM review</small><strong>Next week is ready</strong><em>' + r.changes.length + ' small change' + (r.changes.length === 1 ? '' : 's') + ' to fit your calendar</em></span>' +
+    return '<div class="banner review"><span class="b-text"><small>Sunday 6:00 PM review</small><strong>Next week is ready</strong><em>' + (r.changes.length === 1 ? esc(r.changes[0].title) : r.changes.length + ' small changes to fit your calendar') + '</em></span>' +
       '<span class="b-actions"><button class="ghost" data-act="review">Review</button><button class="solid" data-act="approve">Approve</button></span></div>';
   }
 
@@ -307,7 +346,7 @@
     const shown = filter ? rows.filter(r => r.day === filter) : rows;
     const done = sum(rows.filter(r => r.status === 'done')), planned = sum(rows);
     const hero = upNext && !filter ? '<button class="hero-card" data-act="open" data-id="' + upNext.id + '"><span class="hc-top"><span>' + (current && upNext.day === state.todayDay ? 'Today' : current || w === state.todayWeek + 1 ? 'Up next' : 'First session') + ' · ' + dayLabel(w, upNext.day) + '</span><span>' + upNext.time + '</span></span>' +
-      '<strong>' + esc(upNext.name) + '</strong><span class="hc-meta">' + upNext.minutes + ' min · ' + phaseOf(w) + ' phase</span>' + profile(upNext.blocks, true) + '</button>' : '';
+      '<strong>' + esc(upNext.name) + '</strong><span class="hc-meta">' + (prescription(upNext) ? prescription(upNext) + ' · ' + upNext.minutes + ' min' : upNext.minutes + ' min · ' + phaseOf(w) + ' phase') + '</span>' + profile(upNext.blocks, true) + '</button>' : '';
     const list = shown.length ? '<div class="session-list">' + shown.map(sessionCard).join('') + '</div>' : '<p class="rest-note">Rest day. Recovery counts as training.</p>';
     return '<section class="week"><header class="top"><div><p class="eyebrow">Week ' + w + ' of ' + n + ' · ' + phaseOf(w) + '</p><h1>' + label + '</h1></div>' +
       '<div class="top-actions"><button class="icon-btn" data-act="prev-week" aria-label="Previous week"' + (w <= 1 ? ' disabled' : '') + '>' + ICON.left + '</button><button class="icon-btn" data-act="next-week" aria-label="Next week"' + (w >= n ? ' disabled' : '') + '>' + ICON.right + '</button><button class="icon-btn" data-act="settings" aria-label="Settings">' + ICON.gear + '</button></div></header>' +
@@ -366,7 +405,7 @@
     const readonly = s.status === 'done';
     openSheet('<header class="sheet-head"><div><p class="eyebrow">' + dayLabel(s.week, s.day) + ' · ' + s.time + '</p><h2>' + esc(s.name) + '</h2></div><button class="icon-btn" data-act="close" aria-label="Close">×</button></header>' +
       '<p class="meta">' + s.minutes + ' min · ' + (s.sport === 'ride' ? (s.env === 'indoor' ? 'Indoor' : 'Outdoor') : 'Outdoor') + paceNote(s) + '</p>' + profile(s.blocks, true) +
-      '<ol class="blocks">' + s.blocks.map(b => '<li><i class="e-' + b.effort + '"></i><span>' + b.label + '</span><b>' + b.minutes + ' min</b></li>').join('') + '</ol>' +
+      '<ol class="blocks">' + s.blocks.map(b => '<li><i class="e-' + b.effort + '"></i><span>' + b.label + (b.cue ? '<small>' + b.cue + '</small>' : '') + '</span><b>' + b.minutes + ' min</b></li>').join('') + '</ol>' +
       (readonly ? '<p class="done-note">' + ICON.check + 'Completed</p>' :
         '<div class="action-row"><button class="act" data-act="move-open" data-id="' + s.id + '">Move</button><button class="act" data-act="easier" data-id="' + s.id + '">Easier</button><button class="act danger" data-act="skip" data-id="' + s.id + '">Skip</button></div><div data-slot></div>'));
   }
@@ -374,7 +413,7 @@
     const s = findSession(id), rows = weekSessions(s.week);
     const slot = layer.querySelector('[data-slot]');
     slot.innerHTML = '<p class="meta">Move to</p><div class="chips" role="group" aria-label="Move to day">' +
-      DAYS.filter(d => d !== s.day).map(d => '<button class="chip" data-act="move-to" data-id="' + id + '" data-day="' + d + '">' + d + (rows.some(r => r.day === d) ? '<em>busy</em>' : '') + '</button>').join('') + '</div>';
+      DAYS.filter(d => d !== s.day && !(s.week === state.todayWeek && state.todayDay && DAYS.indexOf(d) < DAYS.indexOf(state.todayDay))).map(d => '<button class="chip" data-act="move-to" data-id="' + id + '" data-day="' + d + '">' + d + (rows.some(r => r.day === d) ? '<em>busy</em>' : '') + '</button>').join('') + '</div>';
   }
 
   function previewStrip(rows) {
@@ -391,7 +430,25 @@
     const open = rows.filter(r => r.status === 'planned' && DAYS.indexOf(r.day) >= todayIdx);
     const t = text.toLowerCase();
     let title, why, patches = [];
-    if (/knee|injur|pain|hurt|sore|ache|physio|tendon|calf|shin/.test(t)) {
+    const away = (t.match(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*/g) || []).map(x => DAYS.find(d => d.toLowerCase() === x.slice(0, 3)));
+    const cap = t.match(/(?:only|just|max|at most|no more than)\s+(\d+)\s*min/) || t.match(/(\d+)\s*min\w*\s+(?:only|max|at most)/);
+    const capDay = cap && (t.match(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*/) || [])[1];
+    if (cap && capDay) {
+      const day = DAYS.find(d => d.toLowerCase() === capDay), limit = Number(cap[1]);
+      open.filter(r => r.day === day && r.minutes > limit).forEach(r => patches.push({ id: r.id, patch: { minutes: limit, type: r.type === 'key' && limit < 40 ? 'easy' : r.type, name: r.type === 'key' && limit < 40 ? (r.sport === 'ride' ? 'Endurance ride' : 'Easy run') : r.name } }));
+      title = 'Cap ' + FULL[DAYS.indexOf(day)] + ' at ' + limit + ' min';
+      why = patches.length ? 'This week only. Your usual ' + FULL[DAYS.indexOf(day)] + ' stays the same in later weeks.' : 'Nothing planned that day is longer than ' + limit + ' min.';
+    } else if (/away|travel|trip|holiday|vacation|abroad|out of town|conference/.test(t) && away.length) {
+      const a = DAYS.indexOf(away[0]), b = DAYS.indexOf(away[away.length - 1]), gone = d => DAYS.indexOf(d) >= a && DAYS.indexOf(d) <= Math.max(a, b);
+      const taken = new Set(rows.filter(r => r.status !== 'skipped' && !gone(r.day)).map(r => r.day));
+      const affected = open.filter(r => gone(r.day));
+      affected.forEach(r => {
+        const home = DAYS.find((d, i) => i >= Math.max(todayIdx, 0) && !gone(d) && !taken.has(d));
+        if (home) { taken.add(home); patches.push({ id: r.id, patch: { day: home } }); } else patches.push({ id: r.id, patch: { status: 'skipped' } });
+      });
+      title = 'Plan around your trip: ' + away[0] + (away[away.length - 1] !== away[0] ? ' to ' + away[away.length - 1] : '');
+      why = affected.length ? 'Sessions move to days you are home. What does not fit is dropped.' : 'Nothing is planned while you are away.';
+    } else if (/knee|injur|pain|hurt|sore|ache|physio|tendon|calf|shin/.test(t)) {
       title = 'Ease off while it settles';
       why = 'Hard efforts become easy ones and sessions get 30% shorter. If it still hurts when you walk, stop and see a physio.';
       open.forEach(r => patches.push({ id: r.id, patch: { minutes: round5(r.minutes * .7), type: r.type === 'key' ? 'easy' : r.type, name: r.type === 'key' ? (r.sport === 'ride' ? 'Endurance ride' : 'Easy run') : r.name } }));
@@ -403,24 +460,31 @@
       if (target) patches.push({ id: target.id, patch: { env: 'indoor', minutes: round5(target.minutes * .8) } });
     } else if (/move|long|swap|another day|busy/.test(t)) {
       const target = open.find(r => r.type === 'long') || open[open.length - 1];
-      const free = DAYS.find((d, i) => i >= Math.max(todayIdx, 0) && !rows.some(r => r.day === d) && d !== (target && target.day));
+      const hardDays = rows.filter(r => r.status !== 'skipped' && r.id !== (target && target.id) && (r.type === 'key' || r.type === 'long' || r.type === 'race')).map(r => DAYS.indexOf(r.day));
+      const freeDays = DAYS.filter((d, i) => i >= Math.max(todayIdx, 0) && !rows.some(r => r.day === d) && d !== (target && target.day));
+      const spaced = freeDays.find(d => !hardDays.some(h => Math.abs(h - DAYS.indexOf(d)) === 1));
+      const free = spaced || freeDays[0];
       title = target && free ? 'Move ' + target.name.toLowerCase() + ' to ' + free : 'Keep the week as planned';
-      why = 'Keeps a rest day on either side of your hardest sessions.';
+      why = spaced || !target || !(target.type === 'long' || target.type === 'key') ? 'Keeps a day between your hardest sessions.' : 'The only free day sits next to a hard session. Consider Skip instead.';
       if (target && free) patches.push({ id: target.id, patch: { day: free } });
     } else {
       title = 'Lighten the rest of the week';
       why = 'About 25% less time and no hard efforts. You keep the habit and arrive fresh.';
       open.forEach(r => patches.push({ id: r.id, patch: { minutes: round5(r.minutes * .75), type: r.type === 'key' ? 'easy' : r.type, name: r.type === 'key' ? (r.sport === 'ride' ? 'Endurance ride' : 'Easy run') : r.name } }));
     }
-    state.proposal = { week: w, patches, title, why, injury: !!state.proposalInjury }; state.proposalInjury = false;
+    state.proposal = { week: w, patches, title, why, kind: /indoor|trainer|rain|weather|treadmill/.test(t) ? 'indoor' : '', injury: !!state.proposalInjury }; state.proposalInjury = false;
     const after = rows.map(r => { const p = patches.find(x => x.id === r.id); return p ? { ...r, ...p.patch } : r; });
     return { title, why, before: previewStrip(rows), after: previewStrip(after.map(r => r)), count: patches.length };
+  }
+  function learnChip() {
+    const d = DAYS.find(x => (state.envLearn[x] || 0) >= 2 && state.envPref[x] !== 'indoor');
+    return d ? '<div class="learn"><span>You moved ' + FULL[DAYS.indexOf(d)] + ' rides indoors twice.</span><button class="act primary" data-act="learn-env" data-day="' + d + '">Make ' + FULL[DAYS.indexOf(d)] + 's indoor</button></div>' : '';
   }
   function openCoach() {
     const ride = goal().sport === 'ride';
     openSheet('<header class="sheet-head"><div><p class="eyebrow">Ask Coach</p><h2>What changed this week?</h2></div><button class="icon-btn" data-act="close" aria-label="Close">×</button></header>' +
       '<div class="chips col" role="group" aria-label="Suggestions"><button class="chip" data-act="coach-ask" data-q="I am tired this week">I’m tired this week</button><button class="chip" data-act="coach-ask" data-q="Move my long session">Move my long session</button><button class="chip" data-act="coach-ask" data-q="' + (ride ? 'Rain on Saturday, can I ride indoors' : 'Bad weather, can I run indoors') + '">' + (ride ? 'Rain on Saturday' : 'Bad weather') + '</button></div>' +
-      '<form class="ask" data-form="ask"><input name="q" placeholder="Or type what you need…" maxlength="120" autocomplete="off"><button class="cta small" type="submit">Preview</button></form><div data-slot></div>');
+      learnChip() + '<form class="ask" data-form="ask"><input name="q" placeholder="Or type what you need…" maxlength="120" autocomplete="off"><button class="cta small" type="submit">Preview</button></form><div data-slot></div>');
   }
   function showProposal(text) {
     const p = buildProposal(text), slot = layer.querySelector('[data-slot]');
@@ -447,7 +511,9 @@
     openSheet('<header class="sheet-head"><div><p class="eyebrow">Future weeks</p><h2>Your schedule</h2></div><button class="icon-btn" data-act="close" aria-label="Close">×</button></header>' +
       '<div class="day-pills" role="group" aria-label="Training days">' + DAYS.map(d => '<button class="day-pill" data-act="sched-day" data-day="' + d + '" aria-pressed="' + planDays().includes(d) + '">' + d + '</button>').join('') + '</div>' +
       '<div class="segment" role="group" aria-label="Usual session length">' + MINUTE_CHOICES.map(m => '<button data-act="sched-minutes" data-v="' + m + '" aria-pressed="' + (planMinutes() === m) + '">' + m + ' min</button>').join('') + '</div>' +
+      optionRows() + injuryRow() +
       '<button class="cta small" data-act="close">Save</button>');
+    state.sheet = { type: 'schedule' };
   }
 
   // ---- Scenarios ---------------------------------------------------------------
@@ -463,9 +529,9 @@
     state.todayWeek = state.viewWeek = name === 'run' ? 5 : 3;
     state.todayDay = name === 'run' ? 'Wed' : 'Sun';
     if (name === 'ride') {
-      state.invite = true;
+      state.invite = true; state.envLearn = { Sat: 1 };
       const next = weekSessions(4).find(s => s.day === 'Thu');
-      state.review = { week: 4, status: 'pending', changes: next ? [{ id: next.id, title: 'Thursday ride moves to 7:15 PM', detail: 'A team dinner overlaps 6:00 PM. 60 min becomes 50 min.', patch: { time: '7:15 PM', minutes: round5(next.minutes - 10) } }] : [] };
+      state.review = { week: 4, status: 'pending', changes: next ? [{ id: next.id, title: 'Thu ride · ' + next.time + ' → 7:15 PM · ' + next.minutes + ' → ' + round5(next.minutes - 10) + ' min', detail: 'A team dinner overlaps ' + next.time + '.', patch: { time: '7:15 PM', minutes: round5(next.minutes - 10) } }] : [] };
     }
     render();
   }
@@ -481,6 +547,7 @@
     if (!screenEl.dataset.keep) screenEl.scrollTop = 0;
   }
   const go = page => { state.page = page; render(); };
+  const refresh = () => { rerender(); if (state.sheet && state.sheet.type === 'schedule') openSchedule(); };
   const rerender = () => { screenEl.dataset.keep = '1'; const top = screenEl.scrollTop; render(); screenEl.scrollTop = top; delete screenEl.dataset.keep; };
 
   const actions = {
@@ -504,7 +571,8 @@
     },
     level: el => { state.level = el.dataset.v; rerender(); },
     more: () => { state.more = !state.more; rerender(); },
-    tod: el => { state.timeOfDay = state.timeOfDay === el.dataset.v ? null : el.dataset.v; rerender(); },
+    tod: el => { state.timeOfDay = state.timeOfDay === el.dataset.v ? null : el.dataset.v; refresh(); },
+    where: el => { state.where = el.dataset.v; state.envPref = {}; refresh(); },
     target: el => { state.targetTime = state.targetTime === el.dataset.v ? null : el.dataset.v; rerender(); },
     minutes: el => {
       state.minutes = Number(el.dataset.v);
@@ -535,10 +603,15 @@
     },
     undo: () => { if (state.undo) { state.overrides = JSON.parse(state.undo); state.undo = null; toastEl.hidden = true; rerender(); } },
     coach: () => openCoach(),
+    'learn-env': el => { state.envPref[el.dataset.day] = 'indoor'; closeSheet(); rerender(); toast(FULL[DAYS.indexOf(el.dataset.day)] + ' rides are now indoor', true); },
     'coach-ask': el => showProposal(el.dataset.q),
     'apply-proposal': () => {
       const p = state.proposal; snapshot();
-      p.patches.forEach(x => patchWeek(p.week, x.id, x.patch));
+      p.patches.forEach(x => {
+        patchWeek(p.week, x.id, x.patch);
+        const s0 = findSession(x.id);
+        if (p.kind === 'indoor' && x.patch.env === 'indoor' && s0 && s0.sport === 'ride') state.envLearn[s0.day] = (state.envLearn[s0.day] || 0) + 1;
+      });
       if (p.injury) state.injury = true;
       closeSheet(); rerender(); toast('Plan updated', true);
     },
@@ -576,8 +649,8 @@
   root.addEventListener('change', event => {
     const t = event.target;
     if (t.name === 'calendar') state.calendar = t.checked;
-    if (t.name === 'strength') { state.strength = { enabled: t.checked }; rerender(); }
-    if (t.name === 'injury') { state.injury = t.checked; rerender(); }
+    if (t.name === 'strength') { state.strength = { enabled: t.checked }; refresh(); }
+    if (t.name === 'injury') { state.injury = t.checked; refresh(); }
     if (t.name === 'health') {
       state.health = t.checked;
       const sp = goal().sport;
@@ -590,8 +663,8 @@
     if (t.name === 's-invite') state.invite = t.checked;
     if (t.name === 'raceDate' && t.value) {
       state.raceDate = t.value;
-      const weeks = Math.round((Date.parse(t.value) - state.planStart) / (7 * 864e5));
-      state.weeks = Math.max(4, Math.min(24, weeks));
+      const weeks = Math.floor((Date.parse(t.value) - state.planStart) / (7 * 864e5)) + 1;
+      state.weeks = Math.max(4, Math.min(24, weeks)); rerender();
     }
   });
   root.addEventListener('submit', event => {
