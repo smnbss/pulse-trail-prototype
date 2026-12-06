@@ -312,3 +312,6 @@ body { margin: 0; background: #0b1014; -webkit-font-smoothing: antialiased; }
 #prototype .blocks small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
 #prototype .s-main .rx { color: var(--ink); font-size: 13px; font-weight: 600; opacity: .85; }
 #prototype .fine { margin: 10px 0 0; text-align: center; color: var(--muted); font-size: 12px; }
+#prototype .proposal .changes { margin: 8px 0 4px; }
+#prototype .proposal .total { margin: 4px 0 10px; font-weight: 650; font-size: 14px; }
+#prototype .key-note { margin: 4px 0 8px; }

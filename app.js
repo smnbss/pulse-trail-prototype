@@ -49,7 +49,7 @@
 
   const blank = () => ({
     page: 'welcome', tab: 'week', goalId: null, dateMode: 'weeks', weeks: null, raceDate: '',
-    days: null, minutes: null, calendar: true, invite: false,
+    days: null, minutes: null, calendar: false, invite: false,
     level: 'regular', more: false, where: 'mixed', envPref: {}, envLearn: {}, health: false, injury: false, timeOfDay: null, targetTime: null, strength: { enabled: false },
     planStart: PLAN_START, todayWeek: 1, todayDay: null, viewWeek: 1, selectedDay: null,
     overrides: {}, review: null, undo: null, scenario: 'setup', sheet: null, firstRun: false
@@ -152,6 +152,7 @@
     if (s.type === 'strength') return [{ label: 'Strength work', minutes: m, effort: 'strength', cue: 'Controlled reps, stop 2 short of failure' }];
     if (s.type === 'race') return [{ label: 'Race', minutes: m, effort: 'hard', cue: 'Start easy, finish strong' }];
     if (s.type === 'recovery') return [{ label: ride ? 'Easy spin' : 'Easy jog', minutes: m, effort: 'easy', cue: 'You can talk in full sentences' }];
+    if (/run-walk/i.test(s.name)) return [{ label: 'Brisk walk', minutes: 5, effort: 'easy', cue: 'Warm up your legs' }, ...repeats(Math.max(5, m - 10), 1, 2, '1 min easy run', 'Slow enough to chat', 'steady').map(b => b.label === 'Recovery' ? { ...b, label: '2 min walk', cue: 'Walk, breathe down' } : b), { label: 'Cool-down walk', minutes: 5, effort: 'easy', cue: 'Easy' }];
     const warm = Math.max(5, Math.round(m * .12 / 5) * 5), main = Math.max(5, m - 2 * warm);
     const wrap = body => {
       const used = body.reduce((t, b) => t + b.minutes, 0);
@@ -169,7 +170,7 @@
       if (/opener/i.test(n)) return wrap(repeats(main, 2, 2, '2 min opener', 'Smooth and quick, about 7 out of 10'));
       return wrap(repeats(main, 3, 2, '3 min hard', 'Hard, about 8 out of 10'));
     }
-    return wrap([{ label: s.type === 'long' ? 'Steady endurance' : 'Easy effort', minutes: main, effort: s.type === 'long' ? 'steady' : 'easy', cue: s.type === 'long' ? 'Conversational, fuel every 40 min' : 'You can talk in full sentences' }]);
+    return wrap([{ label: s.type === 'long' ? 'Steady endurance' : 'Easy effort', minutes: main, effort: s.type === 'long' ? 'steady' : 'easy', cue: s.type === 'long' ? (m >= 75 ? 'Conversational, fuel every 40 min' : 'Conversational pace') : 'You can talk in full sentences' }]);
   }
   function prescription(s) {
     if (s.type !== 'key') return '';
@@ -264,9 +265,12 @@
   function injuryRow() {
     return '<label class="switch-row"><span><strong>Coming back from an injury</strong></span><input type="checkbox" role="switch" name="injury"' + (state.injury ? ' checked' : '') + '></label>';
   }
-  function optionRows() {
+  function whereRow() {
+    return goal().sport !== 'ride' ? '' : '<h2 class="group">Where you ride</h2><div class="segment" role="group" aria-label="Where you ride">' + [['mixed', 'Mixed'], ['indoor', 'Indoor'], ['outdoor', 'Outdoor']].map(([v, l]) => '<button data-act="where" data-v="' + v + '" aria-pressed="' + (state.where === v) + '">' + l + '</button>').join('') + '</div>';
+  }
+  function optionRows(inSchedule) {
     return '<h2 class="group">Time of day</h2><div class="segment" role="group" aria-label="Time of day">' + [['morning', 'Morning'], ['evening', 'Evening']].map(([v, l]) => '<button data-act="tod" data-v="' + v + '" aria-pressed="' + (state.timeOfDay === v) + '">' + l + '</button>').join('') + '</div>' +
-      (goal().sport === 'ride' ? '<h2 class="group">Where you ride</h2><div class="segment" role="group" aria-label="Where you ride">' + [['mixed', 'Mixed'], ['indoor', 'Indoor'], ['outdoor', 'Outdoor']].map(([v, l]) => '<button data-act="where" data-v="' + v + '" aria-pressed="' + (state.where === v) + '">' + l + '</button>').join('') + '</div>' : '') +
+      (inSchedule ? whereRow() : '') +
       '<label class="switch-row"><span><strong>Add strength sessions</strong></span><input type="checkbox" role="switch" name="strength"' + (state.strength.enabled ? ' checked' : '') + '></label>';
   }
   function moreBlock() {
@@ -286,7 +290,7 @@
       [['new', 'New'], ['regular', 'Regular'], ['experienced', 'Experienced']].map(([v, l]) => '<button data-act="level" data-v="' + v + '" aria-pressed="' + (state.level === v) + '">' + l + '</button>').join('') + '</div>' + injuryRow() +
       '<h2 class="group">Session length</h2><div class="segment" role="group" aria-label="Usual session length">' +
       MINUTE_CHOICES.map(m => '<button data-act="minutes" data-v="' + m + '" aria-pressed="' + (planMinutes() === m) + '">' + m + ' min</button>').join('') + '</div>' +
-      whenBlock() + targetBlock() + moreBlock() + '</section>' + cta('Build my plan', 'build', planDays().length === 0);
+      whereRow() + whenBlock() + targetBlock() + moreBlock() + '</section>' + cta('Build my plan', 'build', planDays().length === 0);
   }
 
   function viewBuilding() {
@@ -304,9 +308,9 @@
   }
 
   function readyCard() {
-    return '<div class="ready-card"><p class="eyebrow">Plan ready</p><strong class="rc-title">' + totalWeeks() + ' weeks to your ' + esc(goal().label.toLowerCase()) + '</strong>' + (raceInfo() ? '<small class="rc-sub">Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</small>' : '') +
+    return '<div class="ready-card"><p class="eyebrow">Plan ready</p><strong class="rc-title">' + (raceInfo() ? totalWeeks() + ' weeks to your ' + esc(goal().label.toLowerCase()) : 'Your ' + totalWeeks() + '-week plan') + '</strong>' + (raceInfo() ? '<small class="rc-sub">Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</small>' : state.dateMode === 'none' ? '<small class="rc-sub">' + esc(goal().label) + ' · no fixed date</small>' : '') +
       '<label class="switch-row"><span><strong>Add to Google Calendar</strong></span><input type="checkbox" role="switch" name="calendar"' + (state.calendar ? ' checked' : '') + '></label>' +
-      (state.calendar ? '<label class="switch-row"><span><strong>Invite my work calendar</strong></span><input type="checkbox" role="switch" name="s-invite"' + (state.invite ? ' checked' : '') + '></label>' : '') + '</div>';
+      (state.calendar ? '<label class="switch-row"><span><strong>Invite my work calendar</strong><small>Adds it as a guest, so meetings stay clear</small></span><input type="checkbox" role="switch" name="s-invite"' + (state.invite ? ' checked' : '') + '></label>' : '') + '</div>';
   }
 
   // ---- App: Week tab -----------------------------------------------------------
@@ -404,10 +408,12 @@
     state.sheet = { type: 'session', id };
     const readonly = s.status === 'done';
     openSheet('<header class="sheet-head"><div><p class="eyebrow">' + dayLabel(s.week, s.day) + ' · ' + s.time + '</p><h2>' + esc(s.name) + '</h2></div><button class="icon-btn" data-act="close" aria-label="Close">×</button></header>' +
-      '<p class="meta">' + s.minutes + ' min · ' + (s.sport === 'ride' ? (s.env === 'indoor' ? 'Indoor' : 'Outdoor') : 'Outdoor') + paceNote(s) + '</p>' + profile(s.blocks, true) +
-      '<ol class="blocks">' + s.blocks.map(b => '<li><i class="e-' + b.effort + '"></i><span>' + b.label + (b.cue ? '<small>' + b.cue + '</small>' : '') + '</span><b>' + b.minutes + ' min</b></li>').join('') + '</ol>' +
+      '<p class="meta">' + s.minutes + ' min · ' + (s.sport === 'ride' ? (s.env === 'indoor' ? 'Indoor' : 'Outdoor') : 'Outdoor') + paceNote(s) + '</p>' +
+      (s.type === 'key' ? '<p class="meta key-note"><strong>Key session.</strong> The one to keep if your week gets busy.</p>' : '') +
       (readonly ? '<p class="done-note">' + ICON.check + 'Completed</p>' :
-        '<div class="action-row"><button class="act" data-act="move-open" data-id="' + s.id + '">Move</button><button class="act" data-act="easier" data-id="' + s.id + '">Easier</button><button class="act danger" data-act="skip" data-id="' + s.id + '">Skip</button></div><div data-slot></div>'));
+        '<div class="action-row"><button class="act" data-act="move-open" data-id="' + s.id + '">Move</button><button class="act" data-act="easier" data-id="' + s.id + '">Shorter</button><button class="act danger" data-act="skip" data-id="' + s.id + '">Skip</button></div><div data-slot></div>') +
+      profile(s.blocks, true) +
+      '<ol class="blocks">' + s.blocks.map(b => '<li><i class="e-' + b.effort + '"></i><span>' + b.label + (b.cue ? '<small>' + b.cue + '</small>' : '') + '</span><b>' + b.minutes + ' min</b></li>').join('') + '</ol>');
   }
   function moveChips(id) {
     const s = findSession(id), rows = weekSessions(s.week);
@@ -431,9 +437,16 @@
     const t = text.toLowerCase();
     let title, why, patches = [];
     const away = (t.match(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*/g) || []).map(x => DAYS.find(d => d.toLowerCase() === x.slice(0, 3)));
-    const cap = t.match(/(?:only|just|max|at most|no more than)\s+(\d+)\s*min/) || t.match(/(\d+)\s*min\w*\s+(?:only|max|at most)/);
+    const dn = [...t.matchAll(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*/g)].map(x => DAYS.find(d => d.toLowerCase() === x[1]));
+    const mv = /move|swap|shift/.test(t) && /\bto\b/.test(t) && dn.length >= 2 ? { from: dn[0], to: dn[dn.length - 1] } : null;
+    const cap = /only|just|max|at most|no more than|less than|under|have/.test(t) && t.match(/(\d+)\s*min/);
     const capDay = cap && (t.match(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*/) || [])[1];
-    if (cap && capDay) {
+    if (mv && mv.from !== mv.to) {
+      const target = open.find(r => r.day === mv.from);
+      if (target) patches.push({ id: target.id, patch: { day: mv.to } });
+      title = target ? 'Move ' + FULL[DAYS.indexOf(mv.from)] + ' ' + target.name.toLowerCase() + ' to ' + FULL[DAYS.indexOf(mv.to)] : 'Nothing to move on ' + FULL[DAYS.indexOf(mv.from)];
+      why = target ? (rows.some(r => r.day === mv.to && r.status !== 'skipped') ? FULL[DAYS.indexOf(mv.to)] + ' already has a session. You would train twice that day.' : 'Everything else stays where it is.') : 'There is no open session that day.';
+    } else if (cap && capDay) {
       const day = DAYS.find(d => d.toLowerCase() === capDay), limit = Number(cap[1]);
       open.filter(r => r.day === day && r.minutes > limit).forEach(r => patches.push({ id: r.id, patch: { minutes: limit, type: r.type === 'key' && limit < 40 ? 'easy' : r.type, name: r.type === 'key' && limit < 40 ? (r.sport === 'ride' ? 'Endurance ride' : 'Easy run') : r.name } }));
       title = 'Cap ' + FULL[DAYS.indexOf(day)] + ' at ' + limit + ' min';
@@ -443,14 +456,15 @@
       const taken = new Set(rows.filter(r => r.status !== 'skipped' && !gone(r.day)).map(r => r.day));
       const affected = open.filter(r => gone(r.day));
       affected.forEach(r => {
-        const home = DAYS.find((d, i) => i >= Math.max(todayIdx, 0) && !gone(d) && !taken.has(d));
+        const cands = DAYS.filter((d, i) => i >= Math.max(todayIdx, 0) && !gone(d) && !taken.has(d));
+        const home = cands.find(d => ![...taken].some(x => Math.abs(DAYS.indexOf(x) - DAYS.indexOf(d)) === 1)) || cands[0];
         if (home) { taken.add(home); patches.push({ id: r.id, patch: { day: home } }); } else patches.push({ id: r.id, patch: { status: 'skipped' } });
       });
       title = 'Plan around your trip: ' + away[0] + (away[away.length - 1] !== away[0] ? ' to ' + away[away.length - 1] : '');
       why = affected.length ? 'Sessions move to days you are home. What does not fit is dropped.' : 'Nothing is planned while you are away.';
     } else if (/knee|injur|pain|hurt|sore|ache|physio|tendon|calf|shin/.test(t)) {
       title = 'Ease off while it settles';
-      why = 'Hard efforts become easy ones and sessions get 30% shorter. If it still hurts when you walk, stop and see a physio.';
+      why = 'Hard efforts become easy ones and longer sessions get shorter, never below 15 min. If it still hurts when you walk, stop and see a physio.';
       open.forEach(r => patches.push({ id: r.id, patch: { minutes: round5(r.minutes * .7), type: r.type === 'key' ? 'easy' : r.type, name: r.type === 'key' ? (r.sport === 'ride' ? 'Endurance ride' : 'Easy run') : r.name } }));
       state.proposalInjury = true;
     } else if (/rain|weather|indoor|trainer|treadmill/.test(t)) {
@@ -474,7 +488,18 @@
     }
     state.proposal = { week: w, patches, title, why, kind: /indoor|trainer|rain|weather|treadmill/.test(t) ? 'indoor' : '', injury: !!state.proposalInjury }; state.proposalInjury = false;
     const after = rows.map(r => { const p = patches.find(x => x.id === r.id); return p ? { ...r, ...p.patch } : r; });
-    return { title, why, before: previewStrip(rows), after: previewStrip(after.map(r => r)), count: patches.length };
+    const lines = patches.map(x => {
+      const r = rows.find(y => y.id === x.id), a = { ...r, ...x.patch }, bits = [];
+      if (a.status === 'skipped') bits.push('dropped');
+      else {
+        if (a.day !== r.day) bits.push(r.day + ' → ' + a.day);
+        if (a.minutes !== r.minutes) bits.push(r.minutes + ' → ' + a.minutes + ' min');
+        if (a.name !== r.name) bits.push(r.name + ' → ' + a.name);
+        if (a.env !== r.env) bits.push(r.env + ' → ' + a.env);
+      }
+      return '<li><strong>' + esc(r.day + ' ' + r.name) + '</strong><span>' + esc(bits.join(' · ') || 'no change') + '</span></li>';
+    }).join('');
+    return { title, why, lines, total: timeLabel(sum(rows)) + ' → ' + timeLabel(sum(after)), before: previewStrip(rows), after: previewStrip(after.map(r => r)), count: patches.length };
   }
   function learnChip() {
     const d = DAYS.find(x => (state.envLearn[x] || 0) >= 2 && state.envPref[x] !== 'indoor');
@@ -488,7 +513,7 @@
   }
   function showProposal(text) {
     const p = buildProposal(text), slot = layer.querySelector('[data-slot]');
-    slot.innerHTML = '<div class="proposal"><p class="you">“' + esc(text) + '”</p><h3>' + esc(p.title) + '</h3><p class="meta">' + esc(p.why) + '</p>' +
+    slot.innerHTML = '<div class="proposal"><p class="you">“' + esc(text) + '”</p><h3>' + esc(p.title) + '</h3><p class="meta">' + esc(p.why) + '</p>' + (p.count ? '<ul class="changes">' + p.lines + '</ul><p class="total">Week total ' + p.total + '</p>' : '') +
       '<div class="ba"><div><small>Now</small>' + p.before + '</div><div><small>After</small>' + p.after + '</div></div>' +
       (p.count ? '<div class="action-row"><button class="act" data-act="close">Keep plan</button><button class="act primary" data-act="apply-proposal">Apply</button></div>' : '<div class="action-row"><button class="act primary" data-act="close">OK</button></div>') + '</div>';
   }
@@ -511,7 +536,7 @@
     openSheet('<header class="sheet-head"><div><p class="eyebrow">Future weeks</p><h2>Your schedule</h2></div><button class="icon-btn" data-act="close" aria-label="Close">×</button></header>' +
       '<div class="day-pills" role="group" aria-label="Training days">' + DAYS.map(d => '<button class="day-pill" data-act="sched-day" data-day="' + d + '" aria-pressed="' + planDays().includes(d) + '">' + d + '</button>').join('') + '</div>' +
       '<div class="segment" role="group" aria-label="Usual session length">' + MINUTE_CHOICES.map(m => '<button data-act="sched-minutes" data-v="' + m + '" aria-pressed="' + (planMinutes() === m) + '">' + m + ' min</button>').join('') + '</div>' +
-      optionRows() + injuryRow() +
+      optionRows(true) + injuryRow() +
       '<button class="cta small" data-act="close">Save</button>');
     state.sheet = { type: 'schedule' };
   }
@@ -524,7 +549,7 @@
     if (name === 'setup') { render(); return; }
     state.goalId = name === 'run' ? 'marathon' : 'fondo';
     state.weeks = name === 'run' ? 14 : 8;
-    state.page = 'app';
+    state.page = 'app'; state.calendar = true;
     state.planStart = PLAN_START - (name === 'run' ? 4 : 2) * 7 * 864e5;
     state.todayWeek = state.viewWeek = name === 'run' ? 5 : 3;
     state.todayDay = name === 'run' ? 'Wed' : 'Sun';
@@ -593,8 +618,9 @@
     },
     easier: el => {
       const s = findSession(el.dataset.id); snapshot();
-      patchWeek(s.week, s.id, { minutes: round5(s.minutes * .8), type: s.type === 'key' ? 'easy' : s.type });
-      closeSheet(); rerender(); toast('Made easier: ' + round5(s.minutes * .8) + ' min', true);
+      const keep = /run-walk/i.test(s.name);
+      patchWeek(s.week, s.id, { minutes: round5(s.minutes * .8), type: s.type === 'key' && !keep ? 'easy' : s.type, name: s.type === 'key' && !keep ? (s.sport === 'ride' ? 'Endurance ride' : 'Easy run') : s.name });
+      closeSheet(); rerender(); toast('Shortened to ' + round5(s.minutes * .8) + ' min', true);
     },
     skip: el => {
       const s = findSession(el.dataset.id); snapshot();
@@ -648,7 +674,7 @@
   });
   root.addEventListener('change', event => {
     const t = event.target;
-    if (t.name === 'calendar') state.calendar = t.checked;
+    if (t.name === 'calendar') { state.calendar = t.checked; if (!t.checked) state.invite = false; rerender(); }
     if (t.name === 'strength') { state.strength = { enabled: t.checked }; refresh(); }
     if (t.name === 'injury') { state.injury = t.checked; refresh(); }
     if (t.name === 'health') {
