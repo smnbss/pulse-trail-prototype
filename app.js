@@ -356,7 +356,7 @@
     return '<section class="week"><header class="top"><div><p class="eyebrow">Week ' + w + ' of ' + n + ' · ' + phaseOf(w) + '</p><h1>' + label + '</h1></div>' +
       '<div class="top-actions"><button class="icon-btn" data-act="prev-week" aria-label="Previous week"' + (w <= 1 ? ' disabled' : '') + '>' + ICON.left + '</button><button class="icon-btn" data-act="next-week" aria-label="Next week"' + (w >= n ? ' disabled' : '') + '>' + ICON.right + '</button><button class="icon-btn" data-act="settings" aria-label="Settings">' + ICON.gear + '</button></div></header>' +
       (state.firstRun ? readyCard() : '') + (current ? reviewBanner() : '') +
-      (raceInfo() && raceInfo().week !== w ? '<div class="race-row"><span>Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</span><button class="link" data-act="goto-week" data-w="' + raceInfo().week + '">Go to race week</button></div>' : '') +
+      (raceInfo() && raceInfo().week !== w && !state.firstRun ? '<div class="race-row"><span>Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</span><button class="link" data-act="goto-week" data-w="' + raceInfo().week + '">Go to race week</button></div>' : '') +
       '<div class="totals"><div><small>Planned</small><b>' + timeLabel(planned) + '</b></div><div><small>Done</small><b>' + timeLabel(done) + '</b></div><div><small>Sessions</small><b>' + live(rows).length + '</b></div></div>' +
       weekStrip(w, rows) + hero + (filter ? '<div class="filter-row"><strong>' + FULL[DAYS.indexOf(filter)] + '</strong><button class="link" data-act="select-day" data-day="' + filter + '">Show whole week</button></div>' : '<h2 class="group">Sessions</h2>') + list + '</section>';
   }
