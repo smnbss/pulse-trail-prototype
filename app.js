@@ -46,8 +46,10 @@
   const newState = () => ({
     demo: 'setup', page: 'welcome', tab: 'training', accountFlow: 'signup', health: false, activity: 'run',
     goal: '', date: '', goalDrafts: { run: { goal: '', date: '' }, ride: { goal: '', date: '' } },
-    minutes: '60', days: ['Tue','Thu','Sat','Sun'], existing: false, week: 0,
-    detail: null, calendar: false, invite: false, changes: {}, selectedChange: null,
+    minutes: '60', days: ['Tue','Thu','Sat','Sun'],
+    strength: { enabled:false, days:[], minutes:30, venue:'flexible', time:'' },
+    existing: false, week: 0,
+    detail: null, detailIndex: null, calendar: false, invite: false, changes: {}, selectedChange: null,
     environments: { run: {}, ride: {} }, currentSchedule: null, editingSchedule: false, planSynced: false, feedback: ''
   });
   let state = newState();
@@ -59,8 +61,26 @@
   const go = page => { state.page = page; state.feedback = ''; render(); };
   const model = () => plans[state.activity];
   const placeNames = { flexible: 'Flexible', indoor: 'Indoor', outdoor: 'Outdoor' };
+  const strengthVenues = { flexible: 'Flexible', home: 'Home', gym: 'Gym' };
   const preferences = () => state.environments[state.activity];
-  const schedule = () => ({ days:state.days, minutes:state.minutes, locations:{...preferences()} });
+  const schedule = () => ({ days:state.days, minutes:state.minutes, locations:{...preferences()}, strength:state.strength });
+
+  function strengthFields() {
+    const strength = state.strength;
+    return '<fieldset class="strength-settings"><legend>Strength training</legend>'+
+      '<label class="check"><input type="checkbox" name="strength-enabled" aria-controls="strength-options"'+(strength.enabled?' checked':'')+'> Include strength workouts</label>'+
+      '<div class="form" id="strength-options"'+(strength.enabled?'':' hidden')+'>'+
+      '<fieldset><legend>Strength days</legend><div class="days">'+days.map(day =>
+        '<label><input type="checkbox" name="strength-day" value="'+day+'"'+(strength.days.includes(day)?' checked':'')+'>'+day+'</label>'
+      ).join('')+'</div></fieldset>'+
+      '<div class="field-grid"><label>Session length<select name="strength-minutes">'+[15,20,30,45,60].map(minutes =>
+        '<option value="'+minutes+'"'+(strength.minutes===minutes?' selected':'')+'>'+minutes+' min</option>'
+      ).join('')+'</select></label>'+
+      '<label>Location<select name="strength-venue">'+Object.entries(strengthVenues).map(([value,label]) =>
+        '<option value="'+value+'"'+(strength.venue===value?' selected':'')+'>'+label+'</option>'
+      ).join('')+'</select></label></div>'+
+      '<label>Preferred start time (optional)<input type="time" name="strength-time" value="'+strength.time+'"></label></div></fieldset>';
+  }
 
   function locationFields(selected) {
     return selected.length ? '<fieldset><legend>Where do you prefer to train?</legend><div class="location-days">'+selected.map(day => {
@@ -126,11 +146,12 @@
           form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div><p class="meta" data-day-count aria-live="polite">'+state.days.length+' selected</p></fieldset>'+
           '<div data-day-locations>'+locationFields(state.days)+'</div>'+
           '<label>Typical session length<select name="minutes" aria-describedby="session-length-help">'+['30','45','60','90'].map(value => '<option value="'+value+'"'+(state.minutes===value?' selected':'')+'>'+value+' minutes</option>').join('')+'</select></label>'+
-          '<p class="meta" id="session-length-help">Recovery sessions are shorter. Longer workouts can exceed this time.</p>',state.editingSchedule?'Save preferences':'Preview my week');
+          '<p class="meta" id="session-length-help">Recovery sessions are shorter. Longer workouts can exceed this time.</p>'+
+          strengthFields(),state.editingSchedule?'Save preferences':'Preview my week');
         break;
       case 'draft':
         screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal),'Plan')+
-          '<div class="block"><h2>'+state.days.length+(state.days.length===1?' training session':' training sessions')+'</h2><p class="meta">'+state.days.join(' · ')+(state.date?' · Goal date '+escape(state.date):'')+'</p></div>'+
+          '<div class="block"><h2>'+sessions().length+(sessions().length===1?' training session':' training sessions')+'</h2><p class="meta">'+state.days.length+(state.activity==='ride'?' cycling':' running')+(state.strength.enabled?' · '+state.strength.days.length+' strength':'')+(state.date?' · Goal date '+escape(state.date):'')+'</p></div>'+
           '<ul class="sessions">'+sessionRows(false)+'</ul><div class="flow-actions">'+btn('calendar','Approve and plan calendar')+btn('availability','Edit availability','secondary')+'</div>';
         break;
       case 'calendar':
@@ -155,13 +176,19 @@
         minutes:Math.round(workout.minutes * Number(settings.minutes) / 300) * 5
       };
     });
-    return rows.map((row,index) => {
+    const endurance = rows.map((row,index) => {
       const inferred = /indoor|spin/i.test(row.name) ? 'indoor' : 'outdoor';
       const preference = settings.locations[row.day];
       const environment = row.note!=='Done' && preference && preference!=='flexible' ? preference : inferred;
       const name = row.name.replace(/^(Indoor|Outdoor) /, placeNames[environment]+' ');
       return {...row, index, name, environment};
     });
+    const strength = settings.strength;
+    if (!strength.enabled) return endurance;
+    return endurance.concat(strength.days.map((day,index) => ({
+      index:endurance.length+index, day, name:'Strength training', minutes:strength.minutes,
+      venue:strength.venue, time:strength.time, strength:true
+    })));
   }
 
   function keyIndex(rows) {
@@ -175,19 +202,27 @@
     if (change) {
       rows.splice(change.index, 1, {
         index:change.index, day:change.target, name:change.name,
-        minutes:change.minutes, environment:change.environment, note:'Updated'
+        minutes:change.minutes, environment:change.environment, venue:change.venue, time:change.strength?change.time:'',
+        strength:change.strength, note:'Updated'
       });
-      rows.sort((a,b) => days.indexOf(a.day)-days.indexOf(b.day));
     }
+    rows.sort((a,b) => days.indexOf(a.day)-days.indexOf(b.day));
     return rows;
   }
 
   function sessionRows(interactive = true) {
     return scheduledSessions().map(row => '<li><span class="day">'+row.day+'</span>'+
       '<div>'+(interactive ? '<button data-detail="'+row.index+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
-      (row.name.startsWith(placeNames[row.environment]+' ') ? '' : '<p class="meta location-label">'+placeNames[row.environment]+'</p>')+'</div>'+
+        sessionLocation(row)+'</div>'+
       '<span class="session-meta"><span class="duration">'+row.minutes+' min</span>'+
       (row.note ? '<span class="tag '+(row.note==='Done'?'complete':row.note==='Key session'?'key':'')+'">'+row.note+'</span>' : '')+'</span></li>').join('');
+  }
+
+  function sessionLocation(row) {
+    const location = row.strength
+      ? strengthVenues[row.venue]+(row.time?' · '+row.time:'')
+      : placeNames[row.environment];
+    return row.name.startsWith(location+' ') ? '' : '<p class="meta location-label">'+location+'</p>';
   }
 
   function renderApp() {
@@ -214,14 +249,16 @@
     }
     const rows = sessions();
     const change = state.changes[state.week];
-    const first = state.existing ? rows[keyIndex(rows)] : rows[0];
+    const first = state.existing && state.week===0 ? rows[keyIndex(rows)] : scheduledSessions()[0];
     const next = change ? change.name : first.name;
     const nextDay = change ? change.target+' · '+change.time : first.day+(state.existing?' · '+p.time:'');
-    const desc = change ? change.detail : state.existing && state.week===0 ? p.details : first.minutes+' min · '+placeNames[first.environment];
+    const desc = change ? change.detail : state.existing && state.week===0 ? p.details :
+      first.minutes+' min · '+(first.strength?strengthVenues[first.venue]:placeNames[first.environment]);
+    const strengthCount = rows.filter(row => row.strength).length;
     const recurring = state.week ? Object.entries(preferences()).filter(([day,place]) => state.days.includes(day) && place!=='flexible') : [];
     const detail = state.detail===null ? '' : '<div class="block"><h2>'+state.detail+'</h2><p class="meta">'+p.purpose+'</p></div>';
-    screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+rows.length+' '+(state.activity==='ride'?'rides':'runs'))+
-      '<div class="next"><div class="next-top"><span>Next workout</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next"><strong>'+next+'</strong><p>'+desc+'</p></button></div>'+feedback+detail+
+    screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+(rows.length-strengthCount)+' '+(state.activity==='ride'?'rides':'runs')+(strengthCount?' · '+strengthCount+' strength':''))+
+      '<div class="next"><div class="next-top"><span>Next workout</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next" data-next-id="'+(change?.index ?? first.index)+'"><strong>'+next+'</strong><p>'+desc+'</p></button></div>'+feedback+detail+
       '<section><div class="section-head"><h2>'+(state.week?'Next week':'This week')+'</h2><div class="week-buttons"><button data-week="0" aria-pressed="'+(state.week===0)+'">This week</button><button data-week="1" aria-pressed="'+(state.week===1)+'">Next week</button></div></div>'+
       (recurring.length ? '<p class="meta">Using your preferences: '+recurring.map(([day,place]) => placeNames[place]+' on '+day).join(', ')+'.</p>' : '')+
       '<ul class="sessions">'+sessionRows()+'</ul>'+(state.week?btn('edit-schedule','Edit training preferences','back'):'')+'</section>'+
@@ -243,10 +280,20 @@
   function propose(question) {
     const p = model();
     const rows = sessions();
-    const requestedIndex = scheduledSessions().find(row => row.name===state.detail && row.note!=='Done')?.index ?? -1;
+    const requestedIndex = scheduledSessions().find(row => row.index===state.detailIndex && row.note!=='Done')?.index ?? -1;
     const scoped = requestedIndex>=0 && requestedIndex!==keyIndex(rows);
     const index = requestedIndex>=0 ? requestedIndex : keyIndex(rows);
     const row = rows[index];
+    if (row.strength) {
+      const target = days[(days.indexOf(row.day)+1)%days.length];
+      const detail = row.minutes+' min · '+strengthVenues[row.venue];
+      state.selectedChange = { index, target, time:row.time, name:row.name, minutes:row.minutes, detail,
+        strength:true, venue:row.venue };
+      showDialog('Review plan change','<p class="message">'+escape(question)+'</p><div class="block proposal"><h2>Move strength training to '+target+'</h2><p>'+detail+'</p>'+
+        '<p class="calendar">'+row.day+' → '+target+(row.time?' · '+row.time:'')+'</p></div>'+
+        '<div class="actions">'+btn('close','Keep current plan','secondary')+btn('apply','Apply to plan')+'</div>',row.name);
+      return;
+    }
     const target = state.activity==='ride' ? row.day : p.target;
     const name = scoped && state.activity==='run' ? row.name : p.updated;
     const minutes = scoped && state.activity==='run' ? row.minutes : p.revisedMinutes;
@@ -276,9 +323,9 @@
       else startSample(button.dataset.demo);
       return;
     }
-    if (button.dataset.tab) { state.tab=button.dataset.tab; state.detail=null; state.week=0; state.feedback=''; render(); return; }
-    if (button.dataset.week) { state.week=Number(button.dataset.week); state.detail=null; render(); return; }
-    if (button.dataset.detail) { state.detail=button.textContent; render(); return; }
+    if (button.dataset.tab) { state.tab=button.dataset.tab; state.detail=null; state.detailIndex=null; state.week=0; state.feedback=''; render(); return; }
+    if (button.dataset.week) { state.week=Number(button.dataset.week); state.detail=null; state.detailIndex=null; render(); return; }
+    if (button.dataset.detail) { state.detail=button.textContent; state.detailIndex=Number(button.dataset.detail); render(); return; }
     switch (button.dataset.act) {
       case 'signup': state.accountFlow='signup'; go('account'); break;
       case 'login': state.accountFlow='login'; go('account'); break;
@@ -301,7 +348,7 @@
       case 'calendar-settings':
         showDialog('Calendar settings',form('calendar','<label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Invite my work calendar</label>','Save demo settings'));
         break;
-      case 'next': state.detail=screen.querySelector('.open-workout strong').textContent; render(); break;
+      case 'next': state.detail=button.querySelector('strong').textContent; state.detailIndex=Number(button.dataset.nextId); render(); break;
       case 'coach': coach(); break;
       case 'close': dialog.close(); break;
       case 'suggest': propose(model().prompt); break;
@@ -310,12 +357,12 @@
         if (dialogBody.querySelector('[name="remember-location"]')?.checked) {
           preferences()[state.selectedChange.target]=state.selectedChange.environment;
         }
-        state.tab='training'; state.detail=null;
+        state.tab='training'; state.detail=null; state.detailIndex=null;
         state.planSynced=false;
         state.feedback=state.calendar?'Plan saved · Linked calendar update simulated':'Plan saved';
         render();
-        showDialog('Plan updated','<p class="copy">'+state.selectedChange.name+' · '+state.selectedChange.target+' at '+state.selectedChange.time+'</p>'+
-          '<div class="actions">'+(state.activity==='ride'?btn('zwift','Preview Zwift workout','secondary'):'')+btn('close','Done')+'</div>');
+        showDialog('Plan updated','<p class="copy">'+state.selectedChange.name+' · '+state.selectedChange.target+(state.selectedChange.time?' at '+state.selectedChange.time:'')+'</p>'+
+          '<div class="actions">'+(state.activity==='ride' && !state.selectedChange.strength?btn('zwift','Preview Zwift workout','secondary'):'')+btn('close','Done')+'</div>');
         break;
       case 'zwift':
         showDialog('Zwift workout','<div class="block proposal"><h2>Indoor endurance ride</h2><p>10 min warm-up</p><p>40 min steady endurance</p><p>10 min cool-down</p></div>'+btn('download','Download sample .zwo')+btn('close','Done','secondary'));
@@ -341,6 +388,10 @@
   });
 
   root.addEventListener('change', event => {
+    if (event.target.matches('[name="strength-enabled"]')) {
+      event.target.form.querySelector('#strength-options').hidden = !event.target.checked;
+      return;
+    }
     if (event.target.matches('[data-form="availability"] [name="day"]')) {
       const form = event.target.form;
       const selected = [...form.querySelectorAll('[name="day"]:checked')].map(input => input.value);
@@ -376,14 +427,20 @@
         break;
       case 'availability': {
         const selected = fields.getAll('day');
-        if (selected.length===0) {
+        const strength = {
+          enabled:fields.has('strength-enabled'), days:fields.getAll('strength-day'),
+          minutes:Number(fields.get('strength-minutes')), venue:fields.get('strength-venue'),
+          time:fields.get('strength-time')
+        };
+        if (selected.length===0 || (strength.enabled && strength.days.length===0)) {
           const message = event.target.querySelector('.error');
-          message.textContent='Choose at least one training day.';
+          message.textContent=selected.length===0?'Choose at least one training day.':'Choose at least one strength day, or turn off strength training.';
           message.hidden=false;
           return;
         }
         state.days=selected;
         state.minutes=fields.get('minutes');
+        state.strength=strength;
         for (const day of selected) preferences()[day]=fields.get('location-'+day);
         if (state.editingSchedule) {
           state.editingSchedule=false;
