@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore a fictional Pulse Trail training plan and try Ask Coach.">
+  <title>Pulse Trail · Training prototype</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="prototype">
+    <aside class="guide" aria-label="Prototype controls">
+      <a class="wordmark" href="./" aria-label="Restart Pulse Trail prototype"><span class="mark" aria-hidden="true">⌁</span> Pulse Trail</a>
+      <div class="guide-intro">
+        <h1>Training that fits your week.</h1>
+        <p>Try the first-time setup or jump into a sample plan.</p>
+      </div>
+      <div class="scenario-list" aria-label="Preview scenarios">
+        <button data-demo="setup" aria-pressed="true">First launch</button>
+        <button data-demo="run" aria-pressed="false">Marathon week</button>
+        <button data-demo="ride" aria-pressed="false">Cycling week</button>
+      </div>
+      <p class="prototype-note">Interactive prototype. Accounts, workouts, calendar and exports are simulated.</p>
+    </aside>
+    <section class="phone" aria-label="Pulse Trail app">
+      <header class="app-head"><strong>Pulse Trail</strong><span>Prototype</span></header>
+      <main class="screen" id="app-screen" aria-live="polite"></main>
+      <footer class="dock" hidden>
+        <nav aria-label="Pulse Trail navigation">
+          <button data-tab="training" aria-current="page"><i aria-hidden="true">▦</i>Training</button>
+          <button data-tab="progress"><i aria-hidden="true">▥</i>Progress</button>
+          <button data-tab="export"><i aria-hidden="true">⇩</i>Export</button>
+        </nav>
+        <button class="coach" data-act="coach"><i aria-hidden="true">✦</i> Ask Coach</button>
+      </footer>
+      <dialog aria-labelledby="dialog-title"><div class="dialog-body"></div></dialog>
+    </section>
+  </div>
+</body>
+</html>
