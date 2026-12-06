@@ -255,7 +255,8 @@
   }
   function weekSummary() {
     const rows = baseSessions(1);
-    return rows.length ? rows.length + ' session' + (rows.length === 1 ? '' : 's') + ' · about ' + timeLabel(sum(rows)) + ' a week' : 'Pick at least one day';
+    const lg = rows.find(r => r.type === 'long');
+    return rows.length ? rows.length + ' session' + (rows.length === 1 ? '' : 's') + ' · about ' + timeLabel(sum(rows)) + ' a week' + (lg ? ' · long session ' + lg.day : '') : 'Pick at least one day';
   }
 
   const TARGETS = { marathon: ['3:30', '3:45', '4:00', '4:30'], half: ['1:45', '2:00', '2:15'] };
@@ -302,8 +303,8 @@
   function loadChart(current) {
     const n = totalWeeks(), totals = Array.from({ length: n }, (_, i) => sum(weekSessions(i + 1)));
     const max = Math.max(...totals);
-    return '<div class="load-chart" role="img" aria-label="Weekly training time across ' + n + ' weeks">' + totals.map((t, i) =>
-      '<span class="lc ph-' + phaseOf(i + 1).toLowerCase() + (i + 1 === current ? ' now' : '') + '" style="height:' + (14 + t / max * 66) + 'px"></span>').join('') + '</div>' +
+    return '<div class="load-chart" role="group" aria-label="Weekly training time across ' + n + ' weeks. Tap a bar to open that week">' + totals.map((t, i) =>
+      '<button class="lc ph-' + phaseOf(i + 1).toLowerCase() + (i + 1 === current ? ' now' : '') + '" data-act="goto-week" data-w="' + (i + 1) + '" aria-label="Week ' + (i + 1) + ', ' + timeLabel(t) + '" style="height:' + (14 + t / max * 66) + 'px"></button>').join('') + '</div>' +
       '<div class="phases"><span>Base</span><span>Build</span><span>Peak</span><span>Taper</span></div>';
   }
 
@@ -355,6 +356,7 @@
     return '<section class="week"><header class="top"><div><p class="eyebrow">Week ' + w + ' of ' + n + ' · ' + phaseOf(w) + '</p><h1>' + label + '</h1></div>' +
       '<div class="top-actions"><button class="icon-btn" data-act="prev-week" aria-label="Previous week"' + (w <= 1 ? ' disabled' : '') + '>' + ICON.left + '</button><button class="icon-btn" data-act="next-week" aria-label="Next week"' + (w >= n ? ' disabled' : '') + '>' + ICON.right + '</button><button class="icon-btn" data-act="settings" aria-label="Settings">' + ICON.gear + '</button></div></header>' +
       (state.firstRun ? readyCard() : '') + (current ? reviewBanner() : '') +
+      (raceInfo() && raceInfo().week !== w ? '<div class="race-row"><span>Race day ' + dayLabel(raceInfo().week, raceInfo().day) + '</span><button class="link" data-act="goto-week" data-w="' + raceInfo().week + '">Go to race week</button></div>' : '') +
       '<div class="totals"><div><small>Planned</small><b>' + timeLabel(planned) + '</b></div><div><small>Done</small><b>' + timeLabel(done) + '</b></div><div><small>Sessions</small><b>' + live(rows).length + '</b></div></div>' +
       weekStrip(w, rows) + hero + (filter ? '<div class="filter-row"><strong>' + FULL[DAYS.indexOf(filter)] + '</strong><button class="link" data-act="select-day" data-day="' + filter + '">Show whole week</button></div>' : '<h2 class="group">Sessions</h2>') + list + '</section>';
   }
@@ -419,7 +421,7 @@
     const s = findSession(id), rows = weekSessions(s.week);
     const slot = layer.querySelector('[data-slot]');
     slot.innerHTML = '<p class="meta">Move to</p><div class="chips" role="group" aria-label="Move to day">' +
-      DAYS.filter(d => d !== s.day && !(s.week === state.todayWeek && state.todayDay && DAYS.indexOf(d) < DAYS.indexOf(state.todayDay))).map(d => '<button class="chip" data-act="move-to" data-id="' + id + '" data-day="' + d + '">' + d + (rows.some(r => r.day === d) ? '<em>busy</em>' : '') + '</button>').join('') + '</div>';
+      DAYS.filter(d => d !== s.day && !(s.week === state.todayWeek && state.todayDay && DAYS.indexOf(d) < DAYS.indexOf(state.todayDay))).map(d => '<button class="chip" data-act="move-to" data-id="' + id + '" data-day="' + d + '">' + d + (rows.find(r => r.day === d && r.status !== 'skipped') ? '<em>' + rows.find(r => r.day === d && r.status !== 'skipped').minutes + ' min</em>' : '') + '</button>').join('') + '</div>';
   }
 
   function previewStrip(rows) {
@@ -607,6 +609,7 @@
     },
     build: () => { go('building'); setTimeout(() => { if (state.page === 'building') { state.page = 'app'; state.tab = 'week'; state.todayWeek = state.viewWeek = 1; state.firstRun = true; render(); } }, 1500); },
     'select-day': el => { state.selectedDay = state.selectedDay === el.dataset.day ? null : el.dataset.day; rerender(); },
+    'goto-week': el => { state.tab = 'week'; state.firstRun = false; state.viewWeek = Number(el.dataset.w); state.selectedDay = null; render(); },
     'prev-week': () => { state.firstRun = false; state.viewWeek = Math.max(1, state.viewWeek - 1); state.selectedDay = null; render(); },
     'next-week': () => { state.firstRun = false; state.viewWeek = Math.min(totalWeeks(), state.viewWeek + 1); state.selectedDay = null; render(); },
     open: el => { state.firstRun = false; openSession(el.dataset.id); },
@@ -620,7 +623,7 @@
       const s = findSession(el.dataset.id); snapshot();
       const keep = /run-walk/i.test(s.name);
       patchWeek(s.week, s.id, { minutes: round5(s.minutes * .8), type: s.type === 'key' && !keep ? 'easy' : s.type, name: s.type === 'key' && !keep ? (s.sport === 'ride' ? 'Endurance ride' : 'Easy run') : s.name });
-      closeSheet(); rerender(); toast('Shortened to ' + round5(s.minutes * .8) + ' min', true);
+      rerender(); openSession(s.id); toast('Shortened to ' + round5(s.minutes * .8) + ' min', true);
     },
     skip: el => {
       const s = findSession(el.dataset.id); snapshot();
@@ -687,7 +690,7 @@
     }
     if (t.name === 's-calendar') state.calendar = t.checked;
     if (t.name === 's-invite') state.invite = t.checked;
-    if (t.name === 'raceDate' && t.value) {
+    if (t.name === 'raceDate' && t.value && Number(t.value.slice(0, 4)) >= 2026) {
       state.raceDate = t.value;
       const weeks = Math.floor((Date.parse(t.value) - state.planStart) / (7 * 864e5)) + 1;
       state.weeks = Math.max(4, Math.min(24, weeks)); rerender();
