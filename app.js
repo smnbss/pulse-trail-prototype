@@ -7,7 +7,7 @@
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const plans = {
     run: {
-      title: 'Marathon build', week: 'Week 5 of 14', goal: 'Spring marathon', next: 'Marathon-pace run',
+      title: 'Marathon build', week: 'Week 5 of 14', goal: 'Spring marathon', goalExample: 'Finish my first marathon', next: 'Marathon-pace run',
       details: '55 min · Warm up, then 3 × 8 min at marathon pace.',
       purpose: 'Practice settling into race effort.',
       sessions: [{ day: 'Tue', name: 'Easy run', note: 'Done' }, { day: 'Thu', name: 'Marathon-pace run', note: 'Key session' }, { day: 'Sun', name: 'Long run', note: '80 min' }],
@@ -19,7 +19,7 @@
       metric: '35 min completed this week'
     },
     ride: {
-      title: 'Cycling build', week: 'Week 3 of 8', goal: 'Spring cycling event', next: 'Outdoor endurance ride',
+      title: 'Cycling build', week: 'Week 3 of 8', goal: 'Spring cycling event', goalExample: 'Finish my first 100 km ride', next: 'Outdoor endurance ride',
       details: '90 min · Steady endurance effort.',
       purpose: 'Build time at a sustainable effort.',
       sessions: [{ day: 'Tue', name: 'Indoor intervals', note: 'Done' }, { day: 'Sat', name: 'Outdoor endurance ride', note: 'Key session' }, { day: 'Sun', name: 'Recovery spin', note: '30 min' }],
@@ -33,7 +33,8 @@
   };
   const newState = () => ({
     demo: 'setup', page: 'welcome', tab: 'training', accountFlow: 'signup', health: false, activity: 'run',
-    goal: '', date: '', minutes: '60', days: ['Tue','Thu','Sun'], existing: false, week: 0,
+    goal: '', date: '', goalDrafts: { run: { goal: '', date: '' }, ride: { goal: '', date: '' } },
+    minutes: '60', days: ['Tue','Thu','Sun'], existing: false, week: 0,
     detail: null, calendar: false, invite: false, applied: false, selectedChange: null, feedback: ''
   });
   let state = newState();
@@ -44,6 +45,11 @@
   const form = (action, elements, label) => '<form class="form" data-form="'+action+'">'+elements+error+'<button class="primary" type="submit">'+label+'</button></form>';
   const go = page => { state.page = page; state.feedback = ''; render(); };
   const model = () => plans[state.activity];
+
+  function rememberGoal(form, activity = state.activity) {
+    const { goal, date } = form.elements;
+    state.goalDrafts[activity] = { goal: goal.value, date: date.value };
+  }
 
   function startSample(activity, demo = activity) {
     state = { ...newState(), demo, page:'app', activity, existing:true, calendar:true, invite:activity==='ride', days:plans[activity].sessions.map(x => x.day) };
@@ -74,12 +80,14 @@
           (state.health?'<div class="split"><div class="block"><strong>3 runs</strong><p class="meta">Typical week</p></div><div class="block"><strong>2 rides</strong><p class="meta">Indoor and outdoor</p></div></div>':'')+
           form('review','<label>Usual sessions per week<select name="frequency">'+[1,2,3,4,5,6].map(n => '<option'+(n===(state.frequency||3)?' selected':'')+'>'+n+'</option>').join('')+'</select></label>','Set my goal');
         break;
-      case 'goal':
+      case 'goal': {
+        const draft = state.goalDrafts[state.activity];
         screen.innerHTML = btn('review','‹ Back','back')+heading('What are you training for?','A race, a ride, or a fitness goal all work.','Goal')+
           form('goal','<label>Sport<select name="activity"><option value="run"'+(state.activity==='run'?' selected':'')+'>Running</option><option value="ride"'+(state.activity==='ride'?' selected':'')+'>Cycling</option></select></label>'+
-          '<label>Goal<input name="goal" value="'+escape(state.goal)+'" placeholder="Finish my first marathon" maxlength="70" required></label>'+
-          '<label>Target date (optional)<input name="date" type="date" value="'+escape(state.date)+'"></label>','Set my availability');
+          '<label>Goal<input name="goal" value="'+escape(draft.goal)+'" placeholder="'+model().goalExample+'" maxlength="70" required></label>'+
+          '<label>Target date (optional)<input name="date" type="date" value="'+escape(draft.date)+'"></label>','Set my availability');
         break;
+      }
       case 'availability':
         screen.innerHTML = btn('goal','‹ Back','back')+heading('When can you train?','Choose the days you want in your first draft.','Schedule')+
           form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div></fieldset>'+
@@ -245,12 +253,35 @@
     }
   });
 
+  root.addEventListener('input', event => {
+    if (event.target.matches('[data-form="goal"] [name="goal"], [data-form="goal"] [name="date"]')) {
+      rememberGoal(event.target.form);
+    }
+  });
+
+  root.addEventListener('change', event => {
+    if (!event.target.matches('[data-form="goal"] [name="activity"]')) return;
+    const form = event.target.form;
+    rememberGoal(form);
+    state.activity = event.target.value;
+    const draft = state.goalDrafts[state.activity];
+    form.elements.goal.placeholder = model().goalExample;
+    form.elements.goal.value = draft.goal;
+    form.elements.date.value = draft.date;
+  });
+
   root.addEventListener('submit', event => {
     event.preventDefault();
     const fields = new FormData(event.target);
     switch (event.target.dataset.form) {
       case 'review': state.frequency=Number(fields.get('frequency')); go('goal'); break;
-      case 'goal': state.activity=fields.get('activity'); state.goal=fields.get('goal').trim(); state.date=fields.get('date'); go('availability'); break;
+      case 'goal':
+        state.activity=fields.get('activity');
+        rememberGoal(event.target);
+        state.goal=fields.get('goal').trim();
+        state.date=fields.get('date');
+        go('availability');
+        break;
       case 'availability': {
         const selected = fields.getAll('day');
         if (selected.length<2) {
