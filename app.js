@@ -35,7 +35,7 @@
     demo: 'setup', page: 'welcome', tab: 'training', accountFlow: 'signup', health: false, activity: 'run',
     goal: '', date: '', goalDrafts: { run: { goal: '', date: '' }, ride: { goal: '', date: '' } },
     minutes: '60', days: ['Tue','Thu','Sun'], existing: false, week: 0,
-    detail: null, calendar: false, invite: false, applied: false, selectedChange: null, feedback: ''
+    detail: null, calendar: false, invite: false, applied: false, selectedChange: null, planSynced: false, feedback: ''
   });
   let state = newState();
   const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -52,7 +52,7 @@
   }
 
   function startSample(activity, demo = activity) {
-    state = { ...newState(), demo, page:'app', activity, existing:true, calendar:true, invite:activity==='ride', days:plans[activity].sessions.map(x => x.day) };
+    state = { ...newState(), demo, page:'app', activity, existing:true, calendar:true, invite:activity==='ride', planSynced:true, days:plans[activity].sessions.map(x => x.day) };
     render();
   }
 
@@ -66,6 +66,11 @@
         break;
       case 'account':
         screen.innerHTML = btn('welcome','‹ Back','back')+heading(state.accountFlow==='signup'?'Create your account':'Welcome back','Choose the demo account to continue.')+'<div class="block"><h2>Alex Taylor</h2><p class="meta">alex@example.com</p></div>'+btn('authenticate','Continue as Alex')+'<p class="meta">This preview never opens Google or asks for credentials.</p>';
+        break;
+      case 'restore':
+        screen.innerHTML = btn('account','‹ Back','back')+heading('Restore your training plan','Found a saved plan in My Drive › Pulse Trail.')+
+          '<div class="block"><h2>Spring marathon</h2><p class="meta">Saved plan, training goal, and calendar links</p></div>'+
+          btn('restore','Restore demo plan')+'<p class="meta">Apple Health access is set up separately on this iPhone.</p>';
         break;
       case 'health':
         screen.innerHTML = btn('account','‹ Back','back')+heading('Start from recent activity','Use the last four weeks of Apple Health workouts as your starting point.','Activity')+
@@ -141,9 +146,15 @@
   function renderApp() {
     const p = model();
     const feedback = state.feedback ? '<p class="success-note" role="status">'+state.feedback+'</p>' : '';
-    if (state.tab==='export') {
-      screen.innerHTML = heading('Export','Your Apple Health backup')+'<div class="block"><h2 class="complete">✓ Up to date</h2><p class="meta">My Drive › Pulse Trail</p></div>'+
-        btn('export','Export now')+feedback+'<div class="block"><h2>Data categories</h2><p class="meta">Workouts, activity, and sleep</p></div>';
+    if (state.tab==='sync') {
+      const planStatus = state.planSynced
+        ? '<p class="meta complete">Backed up to Google Drive</p>'
+        : '<p class="meta">Saved on this device · Waiting to sync</p>';
+      screen.innerHTML = heading('Sync','Backups in My Drive › Pulse Trail')+
+        '<div class="block"><h2>Training plan</h2>'+planStatus+
+        '<p class="meta">Sign in with the same Google account after reinstalling to restore your last synced plan.</p></div>'+
+        '<div class="block"><h2>Apple Health backup</h2><p class="meta">Workouts, activity, and sleep</p></div>'+
+        btn('sync','Sync now')+feedback;
       return;
     }
     if (state.tab==='progress') {
@@ -216,9 +227,10 @@
       case 'welcome': case 'account': case 'health': case 'review': case 'goal': case 'availability': case 'draft': case 'calendar':
         go(button.dataset.act); break;
       case 'authenticate':
-        if (state.accountFlow==='login') startSample('run','setup');
+        if (state.accountFlow==='login') go('restore');
         else go('health');
         break;
+      case 'restore': startSample('run','setup'); break;
       case 'health-permission':
         showDialog('Allow workout access?','<p class="copy">Pulse Trail would read recent workouts to personalize your draft.</p><div class="actions">'+btn('deny','Don’t allow','secondary')+btn('allow','Allow in demo')+'</div>','Apple Health');
         break;
@@ -235,6 +247,7 @@
       case 'suggest': propose(model().prompt); break;
       case 'apply':
         state.applied=true; state.tab='training'; state.week=0; state.detail=null;
+        state.planSynced=false;
         state.feedback=state.calendar?'Plan saved · Linked calendar update simulated':'Plan saved';
         render();
         showDialog('Plan updated','<p class="copy">'+state.selectedChange.name+' · '+state.selectedChange.target+' at '+state.selectedChange.time+'</p>'+
@@ -253,7 +266,7 @@
         setTimeout(() => URL.revokeObjectURL(href), 1000);
         break;
       }
-      case 'export': state.feedback='Demo export complete'; render(); break;
+      case 'sync': state.planSynced=true; state.feedback='Demo sync complete'; render(); break;
     }
   });
 
