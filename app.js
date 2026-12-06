@@ -11,7 +11,13 @@
       details: '55 min · Warm up, then 3 × 8 min at marathon pace.',
       purpose: 'Practice settling into race effort.',
       sessions: [{ day: 'Tue', name: 'Easy run', minutes: 35, note: 'Done' }, { day: 'Thu', name: 'Marathon-pace run', minutes: 55, note: 'Key session' }, { day: 'Sun', name: 'Long run', minutes: 80 }],
-      later: ['Easy run', 'Steady run', 'Long run'], time: '7:00 AM', target: 'Fri', targetTime: '7:00 AM',
+      later: [
+        { name: 'Easy run', minutes: 40 },
+        { name: 'Marathon-pace run', minutes: 55, note: 'Key session' },
+        { name: 'Long run', minutes: 80 }
+      ],
+      extra: { name: 'Recovery run', minutes: 25, position: 2 },
+      time: '7:00 AM', target: 'Fri', targetTime: '7:00 AM',
       prompt: 'Can I move my pace run and keep Sunday’s long run?',
       proposed: 'Move the pace run to Friday', updated: 'Marathon-pace run',
       reason: 'Shorten the pace block to leave more recovery before Sunday’s long run.',
@@ -23,7 +29,13 @@
       details: '90 min · Steady endurance effort.',
       purpose: 'Build time at a sustainable effort.',
       sessions: [{ day: 'Tue', name: 'Indoor intervals', minutes: 50, note: 'Done' }, { day: 'Sat', name: 'Outdoor endurance ride', minutes: 90, note: 'Key session' }, { day: 'Sun', name: 'Recovery spin', minutes: 30 }],
-      later: ['Indoor intervals', 'Outdoor endurance ride', 'Recovery spin'], time: '9:00 AM', target: 'Sat', targetTime: '7:00 AM',
+      later: [
+        { name: 'Indoor intervals', minutes: 50 },
+        { name: 'Outdoor endurance ride', minutes: 90, note: 'Key session' },
+        { name: 'Recovery spin', minutes: 30 }
+      ],
+      extra: { name: 'Easy spin', minutes: 45, position: 1 },
+      time: '9:00 AM', target: 'Sat', targetTime: '7:00 AM',
       prompt: 'Rain Saturday. Can I do this ride indoors at 7?',
       proposed: 'Ride indoors at 7:00 AM', updated: 'Indoor endurance ride',
       reason: 'A shorter trainer session keeps the endurance focus.',
@@ -96,7 +108,8 @@
       case 'availability':
         screen.innerHTML = btn('goal','‹ Back','back')+heading('When can you train?','Tap the days to adjust your first week.','Schedule')+
           form('availability','<fieldset><legend>Training days</legend><div class="days">'+days.map(day => '<label><input type="checkbox" name="day" value="'+day+'"'+(state.days.includes(day)?' checked':'')+'>'+day+'</label>').join('')+'</div><p class="meta" data-day-count aria-live="polite">'+state.days.length+' selected</p></fieldset>'+
-          '<label>Typical time per session<select name="minutes">'+['30','45','60','90'].map(value => '<option value="'+value+'"'+(state.minutes===value?' selected':'')+'>'+value+' minutes</option>').join('')+'</select></label>','Preview my week');
+          '<label>Typical session length<select name="minutes" aria-describedby="session-length-help">'+['30','45','60','90'].map(value => '<option value="'+value+'"'+(state.minutes===value?' selected':'')+'>'+value+' minutes</option>').join('')+'</select></label>'+
+          '<p class="meta" id="session-length-help">Recovery sessions are shorter. Longer workouts can exceed this time.</p>','Preview my week');
         break;
       case 'draft':
         screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal),'Plan')+
@@ -105,7 +118,7 @@
         break;
       case 'calendar':
         screen.innerHTML = btn('draft','‹ Back','back')+heading('Put it on your calendar','Preview workout blocks on your personal calendar.','Calendar')+
-          '<div class="block"><h2>Calendar preview</h2><p class="meta">'+state.days.join(' · ')+' · '+state.minutes+' min each</p></div>'+
+          '<div class="block"><h2>Calendar preview</h2><ul class="sessions">'+sessionRows(false)+'</ul></div>'+
           form('calendar','<div class="block form"><label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Also invite my work calendar to the time blocks</label></div>','Open my plan')+
           btn('finish','Skip calendar setup','secondary');
         break;
@@ -116,11 +129,15 @@
   function sessions() {
     const plan = model();
     if (state.existing && state.week===0) return plan.sessions.map(row => ({...row}));
-    return state.days.map((day,index) => ({
-      day, name:plan.later[index%plan.later.length],
-      minutes:Number(state.minutes),
-      note:index===1 ? 'Key session' : ''
-    }));
+    const workouts = [...plan.later];
+    if (state.days.length >= 4) workouts.splice(plan.extra.position, 0, plan.extra);
+    return state.days.map((day,index) => {
+      const workout = workouts[index % workouts.length];
+      return {
+        day, name:workout.name, note:workout.note,
+        minutes:Math.round(workout.minutes * Number(state.minutes) / 300) * 5
+      };
+    });
   }
 
   function keyIndex(rows) {
@@ -169,7 +186,7 @@
     const first = state.existing ? rows[keyIndex(rows)] : rows[0];
     const next = state.applied ? state.selectedChange.name : first.name;
     const nextDay = state.applied ? state.selectedChange.target+' · '+state.selectedChange.time : first.day+(state.existing?' · '+p.time:'');
-    const desc = state.applied ? state.selectedChange.detail : state.existing ? p.details : state.minutes+' min · '+p.purpose;
+    const desc = state.applied ? state.selectedChange.detail : state.existing ? p.details : first.minutes+' min';
     const detail = state.detail===null ? '' : '<div class="block"><h2>'+state.detail+'</h2><p class="meta">'+p.purpose+'</p></div>';
     screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+rows.length+' '+(state.activity==='ride'?'rides':'runs'))+
       '<div class="next"><div class="next-top"><span>Next workout</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next"><strong>'+next+'</strong><p>'+desc+'</p></button></div>'+feedback+detail+
