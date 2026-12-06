@@ -99,6 +99,32 @@ body { margin: 0; background: #0e1419; }
 #prototype .location-days label { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:5px; }
 #prototype .location-days select { width:100%; min-width:0; }
 #prototype .sessions .location-label { margin-top:1px; font-size:11px; }
+#prototype .week-load { padding: 14px; background:var(--panel); border:1px solid var(--line); border-radius:17px; }
+#prototype .load-head { display:flex; justify-content:space-between; align-items:start; gap:9px; }
+#prototype .load-head > div:last-child { text-align:right; }
+#prototype .load-head strong { font-size:24px; letter-spacing:-.7px; font-variant-numeric:tabular-nums; }
+#prototype .load-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin-top:10px; }
+#prototype .load-day { display:grid; grid-template-rows:16px 51px 15px; justify-items:center; gap:3px; min-width:0; padding:3px 1px; border:1px solid transparent; border-radius:8px; background:none; }
+#prototype .load-day[aria-pressed=true] { border-color:var(--blue); background:var(--soft); }
+#prototype .load-value,#prototype .load-label { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+#prototype .load-track { position:relative; width:min(19px,72%); align-self:stretch; border-radius:3px; background:var(--bg); overflow:hidden; }
+#prototype .load-fill,#prototype .load-done { position:absolute; inset:auto 0 0; border-radius:3px; background:var(--btn); }
+#prototype .load-done { background:var(--success); }
+#prototype .load-legend { display:flex; flex-wrap:wrap; gap:5px 13px; font-size:11px; color:var(--muted); margin-top:8px; }
+#prototype .plan-key::before,#prototype .done-key::before { content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin-inline-end:4px; background:var(--btn); }
+#prototype .done-key::before { background:var(--success); }
+#prototype .sessions.workout-cards { display:grid; gap:7px; }
+#prototype .sessions .workout-card { padding:9px 10px; min-height:74px; border:1px solid var(--line); border-radius:13px; background:var(--panel); }
+#prototype .sessions .workout-card.active-workout { border-color:var(--blue); }
+#prototype .sessions .workout-card .day,#prototype .sessions .workout-card .session-meta { align-self:start; margin-top:7px; }
+#prototype .sessions .workout-card button { min-height:32px; width:100%; }
+#prototype .workout-profile { display:flex; align-items:end; gap:2px; height:22px; max-width:142px; padding:2px 0; }
+#prototype .workout-profile > span { flex-basis:0; min-width:0; height:36%; border-radius:2px 2px 0 0; background:#679ecc; }
+#prototype .workout-profile > .effort-steady { height:60%; background:#93badb; }
+#prototype .workout-profile > .effort-hard { height:92%; background:#efb481; }
+#prototype .workout-profile > .effort-strength { height:65%; background:#bda9dc; }
+#prototype .profile-expanded { height:56px; max-width:none; margin:9px 0; padding:6px; border-radius:9px; background:var(--bg); }
+#prototype .profile-steps { display:grid; grid-template-columns:1fr 1fr; gap:5px 13px; margin:8px 0 0; padding-left:19px; font-size:12px; color:var(--muted); }
 #prototype .check { display: flex; align-items: start; gap: 8px; line-height: 1.45; }
 #prototype .check input { height: auto; margin: 3px 0 0; accent-color: var(--blue); }
 #prototype .error { color: #ffb59f; font-size: 13px; }

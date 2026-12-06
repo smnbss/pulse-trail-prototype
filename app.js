@@ -49,7 +49,7 @@
     minutes: '60', days: ['Tue','Thu','Sat','Sun'],
     strength: { enabled:false, days:[], minutes:30, venue:'flexible', time:'' },
     existing: false, week: 0,
-    detail: null, detailIndex: null, calendar: false, invite: false, changes: {}, selectedChange: null,
+    detail: null, detailIndex: null, dayFilter: null, calendar: false, invite: false, changes: {}, selectedChange: null,
     environments: { run: {}, ride: {} }, currentSchedule: null, editingSchedule: false, planSynced: false, feedback: ''
   });
   let state = newState();
@@ -58,7 +58,11 @@
   const heading = (title, description = '', step = '') => '<header>'+(step ? '<p class="phase">'+step+'</p>' : '')+'<h1>'+title+'</h1>'+(description ? '<p class="meta">'+description+'</p>' : '')+'</header>';
   const error = '<p class="error" role="alert" hidden></p>';
   const form = (action, elements, label) => '<form class="form" data-form="'+action+'">'+elements+error+'<button class="primary" type="submit">'+label+'</button></form>';
-  const go = page => { state.page = page; state.feedback = ''; render(); };
+  const go = page => {
+    state.page = page; state.feedback = ''; state.dayFilter = null;
+    state.detail = null; state.detailIndex = null;
+    render();
+  };
   const model = () => plans[state.activity];
   const placeNames = { flexible: 'Flexible', indoor: 'Indoor', outdoor: 'Outdoor' };
   const strengthVenues = { flexible: 'Flexible', home: 'Home', gym: 'Gym' };
@@ -150,13 +154,13 @@
           strengthFields(),state.editingSchedule?'Save preferences':'Preview my week');
         break;
       case 'draft':
-        screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal),'Plan')+
-          '<div class="block"><h2>'+sessions().length+(sessions().length===1?' training session':' training sessions')+'</h2><p class="meta">'+state.days.length+(state.activity==='ride'?' cycling':' running')+(state.strength.enabled?' · '+state.strength.days.length+' strength':'')+(state.date?' · Goal date '+escape(state.date):'')+'</p></div>'+
-          '<ul class="sessions">'+sessionRows(false)+'</ul><div class="flow-actions">'+btn('calendar','Approve and plan calendar')+btn('availability','Edit availability','secondary')+'</div>';
+        screen.innerHTML = btn('availability','‹ Back','back')+heading('Review your draft',escape(state.goal)+(state.date?' · Goal date '+escape(state.date):''),'Plan')+
+          weekOverview(scheduledSessions())+workoutDetail()+workoutList()+
+          '<div class="flow-actions">'+btn('calendar','Approve and plan calendar')+btn('availability','Edit availability','secondary')+'</div>';
         break;
       case 'calendar':
         screen.innerHTML = btn('draft','‹ Back','back')+heading('Put it on your calendar','Preview workout blocks on your personal calendar.','Calendar')+
-          '<div class="block"><h2>Calendar preview</h2><ul class="sessions">'+sessionRows(false)+'</ul></div>'+
+          '<div class="block"><h2>Calendar preview</h2><ul class="sessions">'+sessionRows()+'</ul></div>'+
           form('calendar','<div class="block form"><label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Also invite my work calendar to the time blocks</label></div>','Open my plan')+
           btn('finish','Skip calendar setup','secondary');
         break;
@@ -181,7 +185,9 @@
       const preference = settings.locations[row.day];
       const environment = row.note!=='Done' && preference && preference!=='flexible' ? preference : inferred;
       const name = row.name.replace(/^(Indoor|Outdoor) /, placeNames[environment]+' ');
-      return {...row, index, name, environment};
+      const blocks = state.existing && week===0 && state.activity==='run' && row.note==='Key session'
+        ? paceBlocks(row.minutes,3) : undefined;
+      return {...row, index, name, environment, blocks};
     });
     const strength = settings.strength;
     if (!strength.enabled) return endurance;
@@ -203,17 +209,17 @@
       rows.splice(change.index, 1, {
         index:change.index, day:change.target, name:change.name,
         minutes:change.minutes, environment:change.environment, venue:change.venue, time:change.strength?change.time:'',
-        strength:change.strength, note:'Updated'
+        strength:change.strength, blocks:change.blocks, note:'Updated'
       });
     }
     rows.sort((a,b) => days.indexOf(a.day)-days.indexOf(b.day));
     return rows;
   }
 
-  function sessionRows(interactive = true) {
-    return scheduledSessions().map(row => '<li><span class="day">'+row.day+'</span>'+
-      '<div>'+(interactive ? '<button data-detail="'+row.index+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
-        sessionLocation(row)+'</div>'+
+  function sessionRows(rows = scheduledSessions(), visual = false) {
+    return rows.map(row => '<li'+(visual?' class="workout-card'+(state.detailIndex===row.index?' active-workout':'')+'"':'')+'><span class="day">'+row.day+'</span>'+
+      '<div>'+(visual ? '<button data-detail="'+row.index+'" aria-expanded="'+(state.detailIndex===row.index)+'"><strong>'+row.name+'</strong></button>' : '<strong>'+row.name+'</strong>')+
+      sessionLocation(row)+(visual ? workoutProfile(profileBlocks(row)):'')+'</div>'+
       '<span class="session-meta"><span class="duration">'+row.minutes+' min</span>'+
       (row.note ? '<span class="tag '+(row.note==='Done'?'complete':row.note==='Key session'?'key':'')+'">'+row.note+'</span>' : '')+'</span></li>').join('');
   }
@@ -223,6 +229,99 @@
       ? strengthVenues[row.venue]+(row.time?' · '+row.time:'')
       : placeNames[row.environment];
     return row.name.startsWith(location+' ') ? '' : '<p class="meta location-label">'+location+'</p>';
+  }
+
+  const dayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const minutesTotal = rows => rows.reduce((total,row) => total+row.minutes, 0);
+  const timeLabel = minutes => minutes < 60 ? minutes+' min' : Math.floor(minutes/60)+'h'+(minutes%60 ? ' '+minutes%60+'m' : '');
+
+  function weekOverview(rows) {
+    const loads = days.map(day => {
+      const daily = rows.filter(row => row.day===day);
+      return { planned:minutesTotal(daily), done:minutesTotal(daily.filter(row => row.note==='Done')) };
+    });
+    const max = Math.max(1,...loads.map(day => day.planned));
+    const completed = rows.filter(row => row.note==='Done');
+    return '<section class="week-load" aria-label="Weekly training time"><div class="load-head">'+
+      '<div><p class="meta">Planned time</p><strong>'+timeLabel(minutesTotal(rows))+'</strong></div>'+
+      '<div><p class="meta">Completed</p><strong>'+timeLabel(minutesTotal(completed))+'</strong></div></div>'+
+      '<p class="meta">'+rows.length+(rows.length===1?' training session':' training sessions')+'</p>'+
+      '<div class="load-days" role="group" aria-label="Filter workouts by day">'+loads.map(({planned,done},index) => {
+        const label = dayNames[index]+(planned?', '+planned+' minutes planned, '+done+' completed':', rest day');
+        return '<button class="load-day" data-filter-day="'+days[index]+'" aria-label="'+label+'" aria-pressed="'+(state.dayFilter===days[index])+'">'+
+          '<span class="load-value" aria-hidden="true">'+(planned?planned:'–')+'</span>'+
+          '<span class="load-track" aria-hidden="true"><span class="load-fill" style="height:'+(planned/max*100)+'%">'+
+          '<span class="load-done" style="height:'+(planned?done/planned*100:0)+'%"></span></span></span>'+
+          '<span class="load-label" aria-hidden="true">'+days[index].slice(0,1)+'</span></button>';
+      }).join('')+'</div><div class="load-legend"><span>Minutes</span><span class="plan-key">Planned</span><span class="done-key">Completed</span></div></section>';
+  }
+
+  const zwiftBlocks = [
+    { label:'Warm-up', minutes:10, effort:'easy' },
+    { label:'Steady endurance', minutes:40, effort:'steady' },
+    { label:'Cool-down', minutes:10, effort:'easy' }
+  ];
+
+  function paceBlocks(minutes, repetitions) {
+    const remaining = minutes-repetitions*8-(repetitions-1)*4;
+    const warmup = Math.floor(remaining/2);
+    const blocks = [{ label:'Warm-up', minutes:warmup, effort:'easy' }];
+    for (let index = 0; index < repetitions; index++) {
+      if (index>0) blocks.push({ label:'Easy recovery', minutes:4, effort:'easy' });
+      blocks.push({ label:'Marathon pace', minutes:8, effort:'hard' });
+    }
+    blocks.push({ label:'Cool-down', minutes:remaining-warmup, effort:'easy' });
+    return blocks;
+  }
+
+  function profileBlocks(row) {
+    if (row.blocks) return row.blocks;
+    if (row.strength) return [
+      { label:'Strength work', minutes:row.minutes, effort:'strength' }
+    ];
+    const warmup = Math.max(1,Math.floor(row.minutes/6));
+    if (/interval|marathon-pace/i.test(row.name)) {
+      const main = row.minutes-2*warmup;
+      const repeat = Math.floor(main/5);
+      return [
+        { label:'Warm-up', minutes:warmup, effort:'easy' },
+        { label:'Work interval', minutes:repeat, effort:'hard' },
+        { label:'Recovery', minutes:repeat, effort:'easy' },
+        { label:'Work interval', minutes:repeat, effort:'hard' },
+        { label:'Recovery', minutes:repeat, effort:'easy' },
+        { label:'Work interval', minutes:main-4*repeat, effort:'hard' },
+        { label:'Cool-down', minutes:warmup, effort:'easy' }
+      ];
+    }
+    const easy = /easy|recovery/i.test(row.name);
+    return [
+      { label:'Warm-up', minutes:warmup, effort:'easy' },
+      { label:easy?'Easy effort':'Steady effort', minutes:row.minutes-2*warmup, effort:easy?'easy':'steady' },
+      { label:'Cool-down', minutes:warmup, effort:'easy' }
+    ];
+  }
+
+  function workoutProfile(blocks, expanded = false) {
+    const summary = blocks.map(block => block.label+' '+block.minutes+' minutes').join(', ');
+    return '<div class="workout-profile'+(expanded?' profile-expanded':'')+'" role="img" aria-label="'+summary+'">'+
+      blocks.map(block => '<span aria-hidden="true" class="effort-'+block.effort+'" style="flex-grow:'+block.minutes+'"></span>').join('')+'</div>';
+  }
+
+  function workoutList(title = 'Workouts') {
+    const rows = scheduledSessions().filter(row => state.dayFilter===null || state.dayFilter===row.day);
+    return '<section><div class="section-head"><h2>'+title+'</h2>'+
+      (state.dayFilter ? btn('clear-day','Show all days','back') : '')+'</div>'+
+      (rows.length ? '<ul class="sessions workout-cards">'+sessionRows(rows,true)+'</ul>' : '<p class="copy">'+state.dayFilter+' is a rest day.</p>')+'</section>';
+  }
+
+  function workoutDetail() {
+    const row = scheduledSessions().find(row => row.index===state.detailIndex);
+    if (!row) return '';
+    const blocks = profileBlocks(row);
+    const steps = blocks.map(block => '<li>'+block.label+' · '+block.minutes+' min</li>').join('');
+    return '<section class="block workout-detail" aria-label="Workout details"><div class="section-head"><h2>'+row.name+'</h2>'+
+      btn('clear-detail','Close details','back')+'</div><p class="meta">'+row.minutes+' min · '+row.day+'</p>'+
+      workoutProfile(blocks,true)+'<ol class="profile-steps">'+steps+'</ol></section>';
   }
 
   function renderApp() {
@@ -240,11 +339,12 @@
       return;
     }
     if (state.tab==='progress') {
-      const done = state.existing ? 1 : 0;
-      const total = sessions().length;
+      const rows = scheduledSessions();
+      const done = rows.filter(row => row.note==='Done').length;
+      const total = rows.length;
       screen.innerHTML = heading('Progress',escape(state.goal || p.title))+'<div class="block"><h2>'+done+' of '+total+' sessions complete</h2><p class="meta">'+
-        (state.existing?p.metric:'Completed workouts will appear here.')+'</p><div class="progress-track" role="progressbar" aria-label="Sessions complete" aria-valuenow="'+done+'" aria-valuemax="'+total+'"><span style="width:'+(done/total*100)+'%"></span></div></div>'+
-        '<section><div class="section-head"><h2>This week</h2></div><ul class="sessions">'+sessionRows(false)+'</ul></section>';
+        (done?timeLabel(minutesTotal(rows.filter(row => row.note==='Done')))+' completed this week':'Completed workouts will appear here.')+
+        '</p></div>'+weekOverview(rows)+workoutDetail()+workoutList('This week');
       return;
     }
     const rows = sessions();
@@ -256,12 +356,13 @@
       first.minutes+' min · '+(first.strength?strengthVenues[first.venue]:placeNames[first.environment]);
     const strengthCount = rows.filter(row => row.strength).length;
     const recurring = state.week ? Object.entries(preferences()).filter(([day,place]) => state.days.includes(day) && place!=='flexible') : [];
-    const detail = state.detail===null ? '' : '<div class="block"><h2>'+state.detail+'</h2><p class="meta">'+p.purpose+'</p></div>';
     screen.innerHTML = heading(escape(state.goal || p.title),(state.existing?p.week:'Week 1')+' · '+(rows.length-strengthCount)+' '+(state.activity==='ride'?'rides':'runs')+(strengthCount?' · '+strengthCount+' strength':''))+
-      '<div class="next"><div class="next-top"><span>Next workout</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next" data-next-id="'+(change?.index ?? first.index)+'"><strong>'+next+'</strong><p>'+desc+'</p></button></div>'+feedback+detail+
-      '<section><div class="section-head"><h2>'+(state.week?'Next week':'This week')+'</h2><div class="week-buttons"><button data-week="0" aria-pressed="'+(state.week===0)+'">This week</button><button data-week="1" aria-pressed="'+(state.week===1)+'">Next week</button></div></div>'+
+      '<div class="section-head"><h2>Training week</h2><div class="week-buttons"><button data-week="0" aria-pressed="'+(state.week===0)+'">This week</button><button data-week="1" aria-pressed="'+(state.week===1)+'">Next week</button></div></div>'+
       (recurring.length ? '<p class="meta">Using your preferences: '+recurring.map(([day,place]) => placeNames[place]+' on '+day).join(', ')+'.</p>' : '')+
-      '<ul class="sessions">'+sessionRows()+'</ul>'+(state.week?btn('edit-schedule','Edit training preferences','back'):'')+'</section>'+
+      weekOverview(scheduledSessions())+
+      '<div class="next"><div class="next-top"><span>'+(state.week?'First planned workout':'Next workout')+'</span><span>'+nextDay+'</span></div><button class="open-workout" data-act="next" data-next-id="'+(change?.index ?? first.index)+'"><strong>'+next+'</strong><p>'+desc+'</p></button>'+
+      workoutProfile(profileBlocks(change || first),true)+'</div>'+feedback+workoutDetail()+workoutList()+
+      (state.week?btn('edit-schedule','Edit training preferences','back'):'')+
       (state.calendar ? '<p class="selected-scope">Personal calendar'+(state.invite?' · Work invite enabled':'')+'</p>' : btn('calendar-settings','Connect demo calendar','secondary'));
   }
 
@@ -302,7 +403,8 @@
     const environment = state.activity==='ride' ? 'indoor' : row.environment;
     const repeat = state.activity==='ride' && Object.entries(state.changes).some(([week,change]) =>
       Number(week)!==state.week && change.target===target && change.environment===environment);
-    state.selectedChange = { index, target, time:p.targetTime, name, minutes, detail, environment };
+    const blocks = state.activity==='ride' ? zwiftBlocks : scoped ? profileBlocks(row) : paceBlocks(minutes,2);
+    state.selectedChange = { index, target, time:p.targetTime, name, minutes, detail, environment, blocks };
     showDialog('Review plan change','<p class="message">'+escape(question)+'</p><div class="block proposal"><h2>'+proposed+'</h2><p>'+detail+'</p><p class="meta">'+(scoped && state.activity==='run' ? 'Keep the focus of the session as planned.' : p.reason)+'</p>'+
       '<p class="calendar"><strong>'+(state.calendar?'Calendar update':'Schedule update')+'</strong><br>'+row.day+' · '+p.time+' → '+target+' · '+p.targetTime+'</p></div>'+
       (state.activity==='ride'?'<label class="check"><input name="remember-location" type="checkbox">'+
@@ -323,8 +425,9 @@
       else startSample(button.dataset.demo);
       return;
     }
-    if (button.dataset.tab) { state.tab=button.dataset.tab; state.detail=null; state.detailIndex=null; state.week=0; state.feedback=''; render(); return; }
-    if (button.dataset.week) { state.week=Number(button.dataset.week); state.detail=null; state.detailIndex=null; render(); return; }
+    if (button.dataset.tab) { state.tab=button.dataset.tab; state.detail=null; state.detailIndex=null; state.dayFilter=null; state.week=0; state.feedback=''; render(); return; }
+    if (button.dataset.week) { state.week=Number(button.dataset.week); state.detail=null; state.detailIndex=null; state.dayFilter=null; render(); return; }
+    if (button.dataset.filterDay) { state.dayFilter=state.dayFilter===button.dataset.filterDay ? null : button.dataset.filterDay; state.detail=null; state.detailIndex=null; render(); return; }
     if (button.dataset.detail) { state.detail=button.textContent; state.detailIndex=Number(button.dataset.detail); render(); return; }
     switch (button.dataset.act) {
       case 'signup': state.accountFlow='signup'; go('account'); break;
@@ -349,6 +452,8 @@
         showDialog('Calendar settings',form('calendar','<label class="check"><input type="checkbox" name="calendar" checked> Add workouts to my personal Google Calendar</label><label class="check"><input type="checkbox" name="invite"> Invite my work calendar</label>','Save demo settings'));
         break;
       case 'next': state.detail=button.querySelector('strong').textContent; state.detailIndex=Number(button.dataset.nextId); render(); break;
+      case 'clear-day': state.dayFilter=null; render(); break;
+      case 'clear-detail': state.detail=null; state.detailIndex=null; render(); break;
       case 'coach': coach(); break;
       case 'close': dialog.close(); break;
       case 'suggest': propose(model().prompt); break;
@@ -365,7 +470,8 @@
           '<div class="actions">'+(state.activity==='ride' && !state.selectedChange.strength?btn('zwift','Preview Zwift workout','secondary'):'')+btn('close','Done')+'</div>');
         break;
       case 'zwift':
-        showDialog('Zwift workout','<div class="block proposal"><h2>Indoor endurance ride</h2><p>10 min warm-up</p><p>40 min steady endurance</p><p>10 min cool-down</p></div>'+btn('download','Download sample .zwo')+btn('close','Done','secondary'));
+        showDialog('Zwift workout','<div class="block proposal"><h2>Indoor endurance ride</h2>'+workoutProfile(zwiftBlocks,true)+
+          zwiftBlocks.map(block => '<p>'+block.minutes+' min · '+block.label+'</p>').join('')+'</div>'+btn('download','Download sample .zwo')+btn('close','Done','secondary'));
         break;
       case 'download': {
         const workout = '<workout_file><author>Pulse Trail demo</author><name>Indoor endurance ride</name><description>Fictional prototype workout</description><sportType>bike</sportType><workout><Warmup Duration="600" PowerLow="0.35" PowerHigh="0.55"/><SteadyState Duration="2400" Power="0.6"/><Cooldown Duration="600" PowerLow="0.55" PowerHigh="0.35"/></workout></workout_file>';
